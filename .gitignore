@@ -58,3 +58,14 @@ temp/
 .wrangler
 .dev.vars*
 !.dev.vars.example
+
+/prisma/supabase-import.json
+
+# Local database backups and migration utilities
+/prisma/*.db
+/prisma/supabase-import.json
+/prisma/export-sqlite.py
+/prisma/import-to-supabase.cjs
+
+# TypeScript build cache
+*.tsbuildinfo
