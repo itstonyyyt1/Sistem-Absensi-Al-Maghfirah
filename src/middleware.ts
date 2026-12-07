@@ -1,54 +1,64 @@
+
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyToken } from '@/lib/auth';
 import { getUserById } from '@/services/auth.service';
 
-// Paths that don't require authentication
-const publicPaths = [
-  '/login',
-  '/api/auth/login',
-  '/api/auth/logout',
-  '/api/auth/me',
-  '/api/auth/forgot-password',
-  '/api/auth/reset-password',
-  '/',
-  '/favicon.ico',
-  '/_next',
-  '/static',
-];
-
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // Allow access to public paths
-  if (publicPaths.some(path => pathname.startsWith(path))) {
+  // Halaman dan file yang boleh diakses tanpa login
+  const isPublicPath =
+    pathname === '/' ||
+    pathname === '/login' ||
+    pathname === '/favicon.ico' ||
+    pathname === '/_next' ||
+    pathname.startsWith('/_next/') ||
+    pathname === '/static' ||
+    pathname.startsWith('/static/');
+
+  if (isPublicPath) {
     return NextResponse.next();
   }
 
-  // Check for auth token
+  // Periksa token autentikasi
   const token = request.cookies.get('auth-token')?.value;
 
   if (!token) {
-    // Redirect to login
-    const loginUrl = new URL('/', request.url);
-    return NextResponse.redirect(loginUrl);
+    return redirectToLogin(request);
   }
 
-  // Verify token
+  // Verifikasi token JWT
   const payload = verifyToken(token);
+
   if (!payload) {
-    const loginUrl = new URL('/', request.url);
-    return NextResponse.redirect(loginUrl);
+    return redirectToLogin(request);
   }
 
-  // Get user from database
+  // Periksa apakah akun masih tersedia dan aktif
   const user = await getUserById(payload.id);
 
   if (!user || !user.isActive) {
-    const loginUrl = new URL('/', request.url);
-    return NextResponse.redirect(loginUrl);
+    return redirectToLogin(request);
   }
 
   return NextResponse.next();
+}
+
+// Arahkan pengguna ke halaman login dan hapus cookie yang tidak valid
+function redirectToLogin(request: NextRequest) {
+  const response = NextResponse.redirect(new URL('/', request.url));
+
+  response.cookies.set({
+    name: 'auth-token',
+    value: '',
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 0,
+  });
+
+  return response;
 }
 
 export const config = {
