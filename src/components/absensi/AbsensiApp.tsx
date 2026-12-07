@@ -47,36 +47,6 @@ interface User {
   jabatan?: string;
 }
 
-interface AppNavigationState {
-  absensiApp: true;
-  sessionId: string;
-  screen: ScreenId;
-  boundary?: boolean;
-  extras?: {
-    employeeId?: string;
-    holidayId?: string;
-    scheduleId?: string;
-    locationId?: string;
-    quizId?: string;
-  };
-}
-
-function isAppNavigationState(
-  state: unknown,
-): state is AppNavigationState {
-  if (!state || typeof state !== "object") {
-    return false;
-  }
-
-  const navigationState = state as Partial<AppNavigationState>;
-
-  return (
-    navigationState.absensiApp === true &&
-    typeof navigationState.sessionId === "string" &&
-    typeof navigationState.screen === "string"
-  );
-}
-
 // Mapping kode jabatan ke nama lengkap
 function getJabatanLabel(jabatan: string): string {
   const labels: Record<string, string> = {
@@ -130,39 +100,6 @@ export default function AbsensiPage() {
   const [editingScheduleId, setEditingScheduleId] = React.useState<string | null>(null);
   const [editingHolidayId, setEditingHolidayId] = React.useState<string | null>(null);
   const [editingQuizId, setEditingQuizId] = React.useState<string | null>(null);
-  const isNavigationInitialized = React.useRef(false);
-  const navigationSessionId = React.useRef<string | null>(null);
-
-  const createNavigationState = (
-  screen: ScreenId,
-  extras?: AppNavigationState["extras"],
-  boundary = false,
-  ): AppNavigationState => ({
-  absensiApp: true,
-  sessionId: navigationSessionId.current ?? "",
-  screen,
-  extras,
-  boundary,
-  });
-
-const restoreNavigationState = (navigationState: AppNavigationState) => {
-  if (!canAccessScreen(role, navigationState.screen)) {
-    setActiveScreen(getDashboardForRole(role));
-    return;
-  }
-
-  setEditingEmployeeId(navigationState.extras?.employeeId ?? null);
-  setEditingScheduleId(navigationState.extras?.scheduleId ?? null);
-  setEditingHolidayId(navigationState.extras?.holidayId ?? null);
-  setEditingQuizId(navigationState.extras?.quizId ?? null);
-
-  setActiveScreen(navigationState.screen);
-
-  const main = document.querySelector("main");
-  if (main) {
-    main.scrollTo({ top: 0, behavior: "auto" });
-  }
-};
 
   // Check session on mount
   React.useEffect(() => {
@@ -178,65 +115,6 @@ const restoreNavigationState = (navigationState: AppNavigationState) => {
     doCheckSession();
   }, []);
 
-// Browser Back dan Forward navigation
-React.useEffect(() => {
-  if (!isLoggedIn) return;
-
-  if (!navigationSessionId.current) {
-    navigationSessionId.current = crypto.randomUUID();
-  }
-
-  // Siapkan batas awal riwayat aplikasi
-  if (!isNavigationInitialized.current) {
-    const dashboard = getDashboardForRole(role);
-
-    window.history.replaceState(
-      createNavigationState(dashboard, undefined, true),
-      "",
-      window.location.href,
-    );
-
-    window.history.pushState(
-      createNavigationState(activeScreen),
-      "",
-      window.location.href,
-    );
-
-    isNavigationInitialized.current = true;
-  }
-
-  const handlePopState = (event: PopStateEvent) => {
-    // Jika riwayat bukan milik aplikasi, tahan pengguna di aplikasi
-    if (
-      !isAppNavigationState(event.state) ||
-      event.state.sessionId !== navigationSessionId.current
-    ) {
-      window.history.pushState(
-      createNavigationState(activeScreen),
-      "",
-      window.location.href,
-    );
-    return;
-    }
-
-    // Jangan biarkan Back melewati batas awal aplikasi
-    if (event.state.boundary) {
-      window.history.go(1);
-      return;
-    }
-
-    // Pulihkan halaman yang sebelumnya dibuka
-    restoreNavigationState(event.state);
-  };
-
-  window.addEventListener("popstate", handlePopState);
-
-  return () => {
-    window.removeEventListener("popstate", handlePopState);
-  };
-}, [isLoggedIn, role, activeScreen]);
-
-
   const handleLogin = (selectedRole: Role, userData?: { id: string; name: string; email: string; role: Role }) => {
     setRole(selectedRole);
     if (userData) {
@@ -248,74 +126,42 @@ React.useEffect(() => {
     setIsLoggedIn(true);
   };
 
+  const handleLogout = () => {
+    logoutSession().then(() => {
+      setIsLoggedIn(false);
+      setRole("karyawan");
+      setUser(null);
+    });
+  };
 
-const handleLogout = async () => {
-  await logoutSession();
+  const handleNavigate = (s: ScreenId, extras?: { employeeId?: string; holidayId?: string; scheduleId?: string; locationId?: string; quizId?: string }) => {
+    // Tolak navigasi ke halaman milik role lain, termasuk jika dipanggil dari UI.
+    if (!canAccessScreen(role, s)) {
+      setActiveScreen(getDashboardForRole(role));
+      return;
+    }
 
-  // Akhiri penanda sesi navigasi saat ini.
-  navigationSessionId.current = null;
-  isNavigationInitialized.current = false;
+    // Set editing IDs BEFORE navigating to ensure data is available when the edit form renders
+    if (extras?.employeeId && s === "edit-data-karyawan") {
+      setEditingEmployeeId(extras.employeeId);
+    }
+    if (extras?.scheduleId && s === "edit-jadwal-kerja-custom") {
+      setEditingScheduleId(extras.scheduleId);
+    }
+    if (extras?.holidayId && s === "edit-hari-libur") {
+      setEditingHolidayId(extras.holidayId);
+    }
+    if (extras?.quizId && s === "edit-pertanyaan") {
+      setEditingQuizId(extras.quizId);
+    }
 
-  // Tandai pengguna sudah keluar.
-  setIsLoggedIn(false);
-  setRole("karyawan");
-  setUser(null);
-
-  // Hapus penanda riwayat pada halaman saat ini.
-  window.history.replaceState(null, "", window.location.href);
-
-  // Kembalikan halaman ke kondisi awal.
-  setActiveScreen("dashboard-karyawan");
-  setEditingEmployeeId(null);
-  setEditingScheduleId(null);
-  setEditingHolidayId(null);
-  setEditingQuizId(null);
-};
-
-
-
-const handleNavigate = (
-  s: ScreenId,
-  extras?: {
-    employeeId?: string;
-    holidayId?: string;
-    scheduleId?: string;
-    locationId?: string;
-    quizId?: string;
-  },
-) => {
-  // Tolak navigasi ke halaman milik role lain.
-  if (!canAccessScreen(role, s)) {
-    const dashboard = getDashboardForRole(role);
-    setActiveScreen(dashboard);
-    return;
-  }
-
-  // Simpan ID data yang diperlukan halaman edit.
-  setEditingEmployeeId(extras?.employeeId ?? null);
-  setEditingScheduleId(extras?.scheduleId ?? null);
-  setEditingHolidayId(extras?.holidayId ?? null);
-  setEditingQuizId(extras?.quizId ?? null);
-
-  // Catat halaman baru ke riwayat browser.
-  if (isNavigationInitialized.current) {
-    window.history.pushState(
-      createNavigationState(s, extras),
-      "",
-      window.location.href,
-    );
-  }
-
-  setActiveScreen(s);
-
-  // Scroll konten utama ke atas.
-  const main = document.querySelector("main");
-  if (main) {
-    main.scrollTo({ top: 0, behavior: "smooth" });
-  }
-};
-
-
+    setActiveScreen(s);
+    // Scroll main content to top
+    if (typeof window !== "undefined") {
+      const main = document.querySelector("main");
+      if (main) main.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
 
   // Show loading state while checking session
   if (isLoggedIn === null) {

@@ -32,6 +32,7 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
     const formData = new FormData(e.currentTarget);
     const identifier = formData.get("username") as string;
     const password = formData.get("password") as string;
+    const rememberMe = formData.get("remember") === "on";
     const selectedRole = role;
 
     try {
@@ -43,6 +44,7 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
         body: JSON.stringify({
           identifier,
           password,
+          rememberMe,
           expectedRole: selectedRole,
         }),
       });
@@ -292,7 +294,17 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
                   </div>
                 </div>
 
-                <div className="flex justify-end pt-1">
+                <div className="flex items-center justify-between pt-1">
+                  <label className="flex cursor-pointer select-none items-center space-x-2.5">
+                    <input
+                      className="h-4 w-4 cursor-pointer rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                      id="remember"
+                      name="remember"
+                      type="checkbox"
+                      disabled={isLoading}
+                    />
+                    <span className="text-sm font-semibold text-slate-700">Ingat Saya</span>
+                  </label>
                   <a
                     className="text-sm font-semibold text-blue-600 transition-colors hover:text-blue-700 hover:underline focus:outline-none"
                     href="#forgot"
