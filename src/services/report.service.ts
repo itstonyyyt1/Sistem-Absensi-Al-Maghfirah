@@ -59,7 +59,8 @@ function holidayKeteranganLabel(match: any | undefined, isRoutine: boolean): str
  * holiday management data) and are NOT covered by any admin-set holiday.
  */
 export async function getWorkingDaysForMonth(bulan: number, tahun: number): Promise<number> {
-  const daysInMonth = new Date(tahun, bulan, 0).getDate();
+  // Jumlah hari bulan via eksplisit UTC (tidak bergantung zona lokal server).
+  const daysInMonth = new Date(Date.UTC(tahun, bulan, 0)).getUTCDate();
   const routineDays = await getRoutineHolidayDays();
 
   // All non-routine holidays in the holiday management data that overlap
@@ -68,8 +69,11 @@ export async function getWorkingDaysForMonth(bulan: number, tahun: number): Prom
   const holidays = await db.holidays.findMany({
     where: {
       jenis: { not: 'rutin' },
-      tanggalMulai: { lte: new Date(tahun, bulan, 0) },      // end of month
-      tanggalSelesai: { gte: new Date(tahun, bulan - 1, 1) }, // start of month
+      // Batas bulan sebagai tengah malam UTC (konsisten dengan penyimpanan
+      // tanggalMulai/tanggalSelesai libur = tengah malam UTC); eksplisit UTC
+      // agar tidak bergantung zona waktu lokal server.
+      tanggalMulai: { lte: new Date(Date.UTC(tahun, bulan - 1, daysInMonth)) },      // akhir bulan
+      tanggalSelesai: { gte: new Date(Date.UTC(tahun, bulan - 1, 1)) },           // awal bulan
       deletedAt: null,
     },
     select: {
@@ -80,10 +84,12 @@ export async function getWorkingDaysForMonth(bulan: number, tahun: number): Prom
 
   let workingDays = 0;
   for (let day = 1; day <= daysInMonth; day++) {
-    const date = new Date(tahun, bulan - 1, day);
+    // Indeks hari (0=Minggu..6=Sabu) dihitung dari tanggal kalendar UTC agar
+    // tidak bergantung zona waktu lokal server.
+    const dayIndex = new Date(Date.UTC(tahun, bulan - 1, day)).getUTCDay();
     // Skip days that are routine holidays (e.g. Sabtu/Minggu configured
     // in the routine holiday data).
-    if (routineDays.includes(DAY_NAMES_ID[date.getDay()])) continue;
+    if (routineDays.includes(DAY_NAMES_ID[dayIndex])) continue;
     // Skip days covered by any admin-set holiday in the management data.
     if (findMatchingHoliday(jakartaDateString(tahun, bulan, day), holidays)) continue;
     workingDays++;
@@ -221,9 +227,8 @@ export async function getAttendanceSummaryByMonth(
 
   // Count routine holiday days in the month
   let routineHolidayCount = 0;
-  for (let day = 1; day <= new Date(tahun, bulan, 0).getDate(); day++) {
-    const date = new Date(tahun, bulan - 1, day);
-    const dayName = DAY_NAMES_ID[date.getDay()];
+  for (let day = 1; day <= new Date(Date.UTC(tahun, bulan, 0)).getUTCDate(); day++) {
+    const dayName = DAY_NAMES_ID[new Date(Date.UTC(tahun, bulan - 1, day)).getUTCDay()];
     if (routineHolidayDays.includes(dayName)) {
       routineHolidayCount++;
     }
@@ -335,19 +340,18 @@ export async function getAttendanceDetailByEmployee(
   const monthNames = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agt", "Sep", "Okt", "Nov", "Des"];
 
   // Iterate through each day of the month
-  for (let day = 1; day <= new Date(tahun, bulan, 0).getDate(); day++) {
+  for (let day = 1; day <= new Date(Date.UTC(tahun, bulan, 0)).getUTCDate(); day++) {
     // Create the date in Jakarta timezone terms
     // 00:00 WIB of this day = 17:00 UTC of previous day
-    const tanggal = new Date(tahun, bulan - 1, day);
-    const hariNama = hariNames[tanggal.getDay()];
+    const tanggal = new Date(Date.UTC(tahun, bulan - 1, day));
+    const hariNama = hariNames[tanggal.getUTCDay()];
     const tanggalStr = `${String(day).padStart(2, '0')} ${monthNames[bulan - 1]} ${tahun}`;
 
     // Create the Jakarta date string for comparison (YYYY-MM-DD in Jakarta time)
-    // The loop's tanggal is in local timezone, but we need Jakarta date
     const jakartaDateStr = jakartaDateString(tahun, bulan, day);
 
     // Check if it's a routine holiday (based on day of week)
-    const dayName = DAY_NAMES_ID[tanggal.getDay()];
+    const dayName = DAY_NAMES_ID[tanggal.getUTCDay()];
     const isRoutineHariLibur = routineDays.includes(dayName);
 
     // Find the admin-set holiday matching this day (Jakarta date string).

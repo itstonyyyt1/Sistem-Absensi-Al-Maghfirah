@@ -3,6 +3,7 @@ import {
   CreateWorkScheduleInput,
   UpdateWorkScheduleInput
 } from '@/validations/schedule.validation';
+import { getJakartaDayBounds, getDayIndexInJakarta } from '@/lib/utils';
 import { isRoutineHoliday } from './routine-holiday.service';
 
 /**
@@ -348,11 +349,14 @@ export async function getWorkScheduleByEmployeeId(employeeId: string) {
 }
 
 /**
- * Check if a date is a holiday
+ * Check if a date is a specific (national / special) holiday.
+ *
+ * Bounds are stored as UTC-midnight instants; query with the overlap window
+ * of the Jakarta day containing `date` (see holiday.service.isHoliday).
  */
 export async function isHoliday(date: Date): Promise<boolean> {
   const db = getDb();
-  const dateStr = date.toISOString().split('T')[0];
+  const { dayStart, dayEndExclusive } = getJakartaDayBounds(date);
 
   // Exclude routine holidays (jenis='rutin'): their stored range
   // spans 1970-2100, so they would match every date otherwise.
@@ -361,10 +365,10 @@ export async function isHoliday(date: Date): Promise<boolean> {
     where: {
       jenis: { not: 'rutin' },
       tanggalMulai: {
-        lte: date,
+        lt: dayEndExclusive,
       },
       tanggalSelesai: {
-        gte: date,
+        gte: dayStart,
       },
       deletedAt: null,
     },
@@ -374,12 +378,13 @@ export async function isHoliday(date: Date): Promise<boolean> {
 }
 
 /**
- * Check if day is weekend (Sabtu/Minggu)
- * Note: This checks if the day is Saturday or Sunday based on day number
+ * Check if a date falls on a weekend (Sabtu/Minggu) in JAKARTA time.
+ * The server (Vercel) runs UTC, so the local getDay() can disagree with the
+ * Jakarta day of week around UTC rollover; use the Jakarta day index instead.
  */
 export function isWeekend(date: Date): boolean {
-  const day = date.getDay(); // 0 = Minggu, 6 = Sabtu
-  return day === 0 || day === 6;
+  const dayIndex = getDayIndexInJakarta(date); // 0 = Minggu, 6 = Sabtu
+  return dayIndex === 0 || dayIndex === 6;
 }
 
 /**

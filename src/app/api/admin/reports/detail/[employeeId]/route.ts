@@ -61,7 +61,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       data,
-      totalHari: new Date(tahun, bulan, 0).getDate(),
+      totalHari: new Date(Date.UTC(tahun, bulan, 0)).getUTCDate(),
       karyawan: {
         id: employee?.id || employeeId,
         nama: employee?.nama || 'Tidak ditemukan',

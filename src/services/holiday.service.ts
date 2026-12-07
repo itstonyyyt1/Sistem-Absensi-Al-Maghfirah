@@ -1,4 +1,5 @@
 import { getDb } from '@/lib/db';
+import { getJakartaDayBounds } from '@/lib/utils';
 import {
   CreateHolidayInput,
   UpdateHolidayInput,
@@ -27,19 +28,21 @@ export async function getAllHolidays(
     where.jenis = jenis;
   }
 
-  // Filter berdasarkan tahun (hari libur yang rentang tanggalnya menyentuh tahun tsb)
+  // Filter berdasarkan tahun (hari libur yang rentang tanggalnya menyentuh tahun tsb).
+  // Batas disimpan sebagai tengah malam UTC, jadi pakai UTC-midnight secara eksplisit.
   if (year) {
-    const startDate = new Date(`${year}-01-01`);
-    const endDate = new Date(`${year}-12-31T23:59:59.999`);
+    const yearNum = Number(year);
+    const startDate = new Date(Date.UTC(yearNum, 0, 1));
+    const endDate = new Date(Date.UTC(yearNum + 1, 0, 1)); // 1 Jan tahun berikutnya
     where.OR = [
       {
-        tanggalMulai: { gte: startDate, lte: endDate },
+        tanggalMulai: { gte: startDate, lt: endDate },
       },
       {
-        tanggalSelesai: { gte: startDate, lte: endDate },
+        tanggalSelesai: { gte: startDate, lt: endDate },
       },
       {
-        tanggalMulai: { lte: startDate },
+        tanggalMulai: { lt: startDate },
         tanggalSelesai: { gte: endDate },
       },
     ];
@@ -72,10 +75,20 @@ export async function getAllHolidays(
 }
 
 /**
- * Check if a date is a holiday
+ * Check if a date is a specific (national / Yayasan-special) holiday.
+ *
+ * Holiday bounds are stored as UTC-midnight instants of their calendar days,
+ * while the "today" we query with is the 17:00-UTC start of the Jakarta day.
+ * A plain inclusive window (tanggalMulai <= X <= tanggalSelesai) would MISS a
+ * single-day holiday on its own day (its 00:00 UTC is 7h ahead of the query
+ * point), so we test overlap with the Jakarta day containing `date`:
+ *   holiday covers day D  <=>  tanggalMulai < dayEndExclusive
+ *                               AND tanggalSelesai >= dayStart
  */
 export async function isHoliday(date: Date): Promise<{ isHoliday: boolean; holiday?: any }> {
   const db = getDb();
+  const { dayStart, dayEndExclusive } = getJakartaDayBounds(date);
+
   const holiday = await db.holidays.findFirst({
     where: {
       deletedAt: null,
@@ -85,8 +98,8 @@ export async function isHoliday(date: Date): Promise<{ isHoliday: boolean; holid
       jenis: { not: 'rutin' },
       OR: [
         {
-          tanggalMulai: { lte: date },
-          tanggalSelesai: { gte: date },
+          tanggalMulai: { lt: dayEndExclusive },
+          tanggalSelesai: { gte: dayStart },
         },
       ],
     },

@@ -1,7 +1,8 @@
-// Service untuk mengelola hari libur rutin (Sabtu/Minggu)
+// Service untuk mengelola hari libur rutin (mis. Sabtu/Minggu)
 // Digunakan untuk absensi otomatis pada hari libur rutin
 
 import { getDb } from '@/lib/db';
+import { getTodayStartInJakarta, getDayIndexInJakarta, getJakartaDayBounds } from '@/lib/utils';
 
 /**
  * Nama hari dalam bahasa Indonesia (array indexed by day of week)
@@ -71,7 +72,7 @@ export async function createRoutineHoliday(input: CreateRoutineHolidayInput, adm
 }> {
   const db = getDb();
   try {
-    const tanggalMulai = input.tanggalMulai ? new Date(input.tanggalMulai) : new Date(new Date().setHours(0, 0, 0, 0));
+    const tanggalMulai = input.tanggalMulai ? new Date(input.tanggalMulai) : getTodayStartInJakarta();
     const tanggalSelesai = input.tanggalSelesai ? new Date(input.tanggalSelesai) : new Date('2999-12-31');
 
     const holiday = await db.holidays.create({
@@ -199,7 +200,7 @@ export async function upsertSingleRoutineHoliday(
       where: { jenis: 'rutin', deletedAt: null },
     });
 
-    const tanggalMulai = new Date(new Date().setHours(0, 0, 0, 0));
+    const tanggalMulai = getTodayStartInJakarta();
     const tanggalSelesai = new Date('2999-12-31');
     const keterangan = `Hari libur rutin: ${days.join(', ')}`;
 
@@ -301,30 +302,34 @@ export async function forceDeleteRoutineHoliday(id: string): Promise<{
 }
 
 /**
- * Cek apakah suatu tanggal merupakan hari libur rutin
+ * Cek apakah suatu tanggal merupakan hari libur rutin.
+ *
+ * - Hari (nama hari) diturunkan dari TANGGAL JAKARTA, bukan server local.
+ * - Cocok dengan konfigurasi admin (namaHari record rutin aktif), tidak
+ *   mengasumsikan Sabtu/Minggu otomatis libur.
+ * - Batas rentang tanggal memakai batasan hari Jakarta (dayStart = 17:00 UTC
+ *   hari D-1, dayEndExclusive = dayStart + 24 jam) karena batas hari libur
+ *   disimpan sebagai tengah malam UTC; sehingga record harian tunggal
+ *   (tanggalMulai == tanggalSelesai) tetap ikut pada hari yang sama.
  */
 export async function isRoutineHoliday(date: Date): Promise<boolean> {
   const db = getDb();
-  const dayOfWeek = date.getDay(); // 0 = Minggu, 6 = Sabtu
-  const dayName = dayOfWeek === 0 ? 'Minggu' : dayOfWeek === 6 ? 'Sabtu' : null;
 
-  if (!dayName) {
+  const dayIndex = getDayIndexInJakarta(date);
+  if (dayIndex < 0) {
     return false;
   }
+  const dayName = DAY_NAMES_ID[dayIndex];
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const { dayStart, dayEndExclusive } = getJakartaDayBounds(date);
 
+  // Record rutin aktif yang rentangnya menjangkau hari Jakarta ini
   const holidays = await db.holidays.findMany({
     where: {
       jenis: 'rutin',
       deletedAt: null,
-      tanggalMulai: {
-        lte: today,
-      },
-      tanggalSelesai: {
-        gte: today,
-      },
+      tanggalMulai: { lt: dayEndExclusive },
+      tanggalSelesai: { gte: dayStart },
     },
   });
 

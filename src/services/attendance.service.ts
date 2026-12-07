@@ -17,6 +17,7 @@ import {
   getTodayStartInJakarta,
   getTomorrowEndInJakarta,
   isTimeInRangeInJakarta,
+  getJakartaDayBounds,
 } from '@/lib/utils';
 
 export type AttendanceStatus = 'hadir' | 'terlambat' | 'izin' | 'sakit' | 'cuti' | 'tidak-hadir' | 'lembur' | 'libur' | 'libur-rutin';
@@ -79,12 +80,12 @@ export async function processCheckIn(
   // Check if today is a non-working day (holiday or routine holiday)
   const isNonWorking = await isNonWorkingDay(today);
   if (isNonWorking) {
-    // First check if it's a specific holiday
-    const isHolidayToday = await isHoliday(today);
-    if (isHolidayToday) {
+    // First check if it's a specific (national/special) holiday
+    const specificHoliday = await isHoliday(today);
+    if (specificHoliday.isHoliday) {
       throw new Error('Hari libur. Tidak bisa absen');
     }
-    // Otherwise it's a routine holiday (weekend that is configured as non-working)
+    // Otherwise it's a routine holiday (configured non-working day)
     throw new Error('Hari libur rutin. Tidak bisa absen');
   }
 
@@ -561,9 +562,10 @@ export async function processCheckOutLembur(
   const jakartaDateTime = getCurrentJakartaDateTime();
   
   if (currentTimeMinutes > maxTimeMinutes) {
-    // Clamp to 21:00 WIB - set hours and minutes to 21:00:00
+    // Clamp to 21:00 WIB. 21:00 WIB = 14:00 UTC (the stored jamPulang values
+    // are real UTC instants; 14:00 UTC is the moment of 21:00 WIB today).
     const clampedDate = new Date(jakartaDateTime);
-    clampedDate.setUTCHours(21, 0, 0, 0);
+    clampedDate.setUTCHours(14, 0, 0, 0); // 14:00 UTC = 21:00 WIB
     jamPulangLembur = clampedDate;
   } else {
     jamPulangLembur = jakartaDateTime;
@@ -707,11 +709,13 @@ export async function getAttendanceHistory(
   // Get routine holiday days from DB
   const routineHolidayDays = await getRoutineHolidayDaysFromDb();
 
-  // Get non-routine holidays in the range
+  // Get non-routine holidays in the range.
+  // startDateUTC/endDateUTC follow the 17:00-UTC Jakarta-day convention
+  // (endDateUTC is the exclusive end = start of the day AFTER endDate).
   const holidays = await db.holidays.findMany({
     where: {
       jenis: { not: 'rutin' },
-      tanggalMulai: { lte: endDateUTC },
+      tanggalMulai: { lt: endDateUTC },
       tanggalSelesai: { gte: startDateUTC },
       deletedAt: null,
     },
@@ -731,17 +735,18 @@ export async function getAttendanceHistory(
   const hasil: any[] = [];
   let id = 1;
 
-  // Iterate day by day using date arithmetic
-  const currentDate = new Date(startYear, startMonth - 1, startDay);
-  const endDateCalc = new Date(endYear, endMonth - 1, endDay);
+  // Iterate day by day. All calendar math is done in UTC so the result is
+  // independent of the server's local timezone (Vercel runs UTC).
+  const currentDate = new Date(Date.UTC(startYear, startMonth - 1, startDay));
+  const endDateCalc = new Date(Date.UTC(endYear, endMonth - 1, endDay));
 
-  while (currentDate <= endDateCalc) {
-    const year = currentDate.getFullYear();
-    const month = currentDate.getMonth() + 1;
-    const day = currentDate.getDate();
+  while (currentDate.getTime() <= endDateCalc.getTime()) {
+    const year = currentDate.getUTCFullYear();
+    const month = currentDate.getUTCMonth() + 1;
+    const day = currentDate.getUTCDate();
 
-    const jour = new Date(year, month - 1, day);
-    const hariNama = hariNames[jour.getDay()];
+    const jour = new Date(Date.UTC(year, month - 1, day));
+    const hariNama = hariNames[jour.getUTCDay()];
     const jakartaDateStr = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 
     const existingAttendance = attendanceByDate.get(jakartaDateStr);
@@ -753,17 +758,22 @@ export async function getAttendanceHistory(
         keterangan: existingAttendance.keterangan || getKeteranganForAttendance(existingAttendance, jour, hariNama),
       });
     } else {
+      // Bounds of this Jakarta day: 00:00 WIB (17:00 UTC of D-1) .. next 00:00 WIB
+      const dayStart = new Date(Date.UTC(year, month - 1, day - 1, 17, 0, 0, 0));
+      const dayEndExclusive = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+      // Holiday bounds are stored as UTC-midnight instants; test overlap with
+      // this Jakarta day (single-day holidays must still match on their day).
+      const overlappingHoliday = (h: any) =>
+        h.tanggalMulai.getTime() < dayEndExclusive.getTime() &&
+        h.tanggalSelesai.getTime() >= dayStart.getTime();
+
       const isRoutineHariLibur = routineHolidayDays.includes(hariNama);
-      const isHolidayToday = holidays.some(h => {
-        const start = new Date(h.tanggalMulai);
-        const end = new Date(h.tanggalSelesai);
-        return jour >= start && jour <= end;
-      });
+      const isHolidayToday = holidays.some(overlappingHoliday);
 
       if (isRoutineHariLibur) {
         hasil.push({
           id,
-          tanggal: new Date(Date.UTC(year, month - 1, day - 1, 17, 0, 0, 0)), // Jakarta day = 00:00 WIB
+          tanggal: dayStart, // Jakarta day = 00:00 WIB
           hari: hariNama,
           jamMasuk: null,
           jamPulang: null,
@@ -774,14 +784,10 @@ export async function getAttendanceHistory(
           gps_locations: [],
         });
       } else if (isHolidayToday) {
-        const holiday = holidays.find(h => {
-          const start = new Date(h.tanggalMulai);
-          const end = new Date(h.tanggalSelesai);
-          return jour >= start && jour <= end;
-        });
+        const holiday = holidays.find(overlappingHoliday);
         hasil.push({
           id,
-          tanggal: new Date(Date.UTC(year, month - 1, day - 1, 17, 0, 0, 0)),
+          tanggal: dayStart,
           hari: hariNama,
           jamMasuk: null,
           jamPulang: null,
@@ -794,7 +800,7 @@ export async function getAttendanceHistory(
       } else {
         hasil.push({
           id,
-          tanggal: new Date(Date.UTC(year, month - 1, day - 1, 17, 0, 0, 0)),
+          tanggal: dayStart,
           hari: hariNama,
           jamMasuk: null,
           jamPulang: null,
@@ -807,7 +813,7 @@ export async function getAttendanceHistory(
       }
     }
     id++;
-    currentDate.setDate(currentDate.getDate() + 1);
+    currentDate.setUTCDate(currentDate.getUTCDate() + 1);
   }
 
   // Apply pagination after synthesis
@@ -866,9 +872,14 @@ function getKeteranganForAttendance(att: any, dateObj: Date, hariNama: string): 
   if (status === 'hadir' || status === 'terlambat') {
     if (att.jamMasuk) {
       const masuk = new Date(att.jamMasuk);
-      const jamMasuk = masuk.getHours().toString().padStart(2, '0') + ':' + (masuk.getMinutes()).toString().padStart(2, '0');
+      // Format jam masuk dalam WIB (server Vercel UTC) — geser +7 jam lalu
+      // baca komponen UTC agar tidak bergantung zona waktu lokal.
+      const wib = isNaN(masuk.getTime()) ? null : new Date(masuk.getTime() + 7 * 60 * 60 * 1000);
+      const jamMasuk = wib
+        ? String(wib.getUTCHours()).padStart(2, '0') + ':' + String(wib.getUTCMinutes()).padStart(2, '0')
+        : '';
       if (status === 'terlambat') {
-        return `Terlambat ${jamMasuk}`;
+        return jamMasuk ? `Terlambat ${jamMasuk}` : '';
       }
       return 'Tepat waktu';
     }
@@ -989,20 +1000,18 @@ export async function getAttendanceByEmployeeAndDate(
   tanggal: Date
 ) {
   const db = getDb();
-  // Get the start of the day in Jakarta timezone for date comparison
-  const tanggalStart = new Date(tanggal);
-  tanggalStart.setHours(0, 0, 0, 0);
-
-  const tanggalEnd = new Date(tanggal);
-  tanggalEnd.setHours(23, 59, 59, 999);
+  // attendance.tanggal disimpan sebagai 00:00 WIB hari tsb (17:00 UTC hari
+  // D-1). Ambil seluruh rentang hari Jakarta dari `tanggal` agar pencarian
+  // tidak bergantung zona waktu lokal server.
+  const { dayStart, dayEndExclusive } = getJakartaDayBounds(tanggal);
 
   return await db.attendances.findFirst({
     where: {
       employeeId,
       deletedAt: null,
       tanggal: {
-        gte: tanggalStart,
-        lte: tanggalEnd,
+        gte: dayStart,
+        lt: dayEndExclusive,
       },
     },
     include: {

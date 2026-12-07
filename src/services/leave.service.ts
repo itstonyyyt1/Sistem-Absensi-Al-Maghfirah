@@ -1,4 +1,5 @@
 import { getDb } from '@/lib/db';
+import { getDayIndexInJakarta } from '@/lib/utils';
 import {
   CreateLeaveRequestInput,
   UpdateLeaveRequestInput,
@@ -9,7 +10,11 @@ import {
 } from '@/validations/leave.validation';
 import { isHoliday } from '@/services/holiday.service';
 import { getEmployeeById } from '@/services/employee.service';
-import { getRoutineHolidayDays, DAY_NAMES_ID } from '@/services/routine-holiday.service';
+import {
+  getRoutineHolidayDays,
+  DAY_NAMES_ID,
+  isRoutineHoliday,
+} from '@/services/routine-holiday.service';
 
 /**
  * Maximum leave days per year
@@ -17,42 +22,44 @@ import { getRoutineHolidayDays, DAY_NAMES_ID } from '@/services/routine-holiday.
 const MAX_LEAVE_DAYS_PER_YEAR = 12;
 
 /**
- * Check if a date is a weekend (Saturday or Sunday)
- * Note: Date.getDay() returns 0 for Sunday, 6 for Saturday
+ * Check if a date is a weekend (Sabtu/Minggu) in JAKARTA time.
+ * The server (Vercel) runs UTC, so local getDay() can disagree with the
+ * Jakarta day of week around UTC rollover; use the Jakarta day index instead.
  */
 export function isWeekend(date: Date): boolean {
-  const day = date.getDay();
-  return day === 0 || day === 6; // Sunday (0) or Saturday (6)
+  const dayIndex = getDayIndexInJakarta(date); // 0 = Minggu, 6 = Sabtu
+  return dayIndex === 0 || dayIndex === 6;
 }
 
 /**
- * Check if a date falls on a special/holiday day
- * Combines weekend check with holiday check
+ * Check if a date is a non-working day:
+ * - a specific (national / Yayasan-special) holiday, OR
+ * - a routine holiday per active admin config (namaHari record rutin).
+ * Weekends are NOT hardcoded here; whether Sabtu/Minggu are non-working
+ * follows the routine-holiday configuration (see isRoutineHoliday).
  */
 export async function isNonWorkingDay(date: Date): Promise<boolean> {
-  // Check if weekend
-  if (isWeekend(date)) {
+  const holidayResult = await isHoliday(date);
+  if (holidayResult.isHoliday) {
     return true;
   }
-
-  // Check if holiday
-  const holidayResult = await isHoliday(date);
-  return holidayResult.isHoliday;
+  return await isRoutineHoliday(date);
 }
 
 /**
- * Count non-working days (weekends and holidays) between two dates inclusive
- * Used to calculate actual working days for leave requests
+ * Count non-working days between two dates inclusive.
+ * Inputs are UTC-midnight instants of calendar days; iterate day-by-day
+ * with UTC setters (server-local setDate can drift around UTC rollover).
  */
 export async function countNonWorkingDays(tanggalMulai: Date, tanggalSelesai: Date): Promise<number> {
   let nonWorkingDays = 0;
-  const currentDate = new Date(tanggalMulai);
+  const currentDate = new Date(tanggalMulai.getTime());
 
-  while (currentDate <= tanggalSelesai) {
+  while (currentDate.getTime() <= tanggalSelesai.getTime()) {
     if (await isNonWorkingDay(currentDate)) {
       nonWorkingDays++;
     }
-    currentDate.setDate(currentDate.getDate() + 1);
+    currentDate.setUTCDate(currentDate.getUTCDate() + 1);
   }
 
   return nonWorkingDays;
@@ -169,8 +176,9 @@ export async function getLeaveRequestsByEmployee(
 
   // Date filters - filter by period of leave request (tanggalMulai/tanggalSelesai)
   if (month && year) {
-    const tanggalMulaiFilter = new Date(year, month - 1, 1); // First day of month
-    const tanggalSelesaiFilter = new Date(year, month, 0); // Last day of month (day 0 of next month)
+    // Bounds are UTC-midnight instants of calendar days; use UTC explicitly.
+    const tanggalMulaiFilter = new Date(Date.UTC(year, month - 1, 1)); // First day of month
+    const tanggalSelesaiFilter = new Date(Date.UTC(year, month, 0)); // Last day of month (day 0 of next month)
     where.tanggalMulai = {
       gte: tanggalMulaiFilter,
       lte: tanggalSelesaiFilter,
@@ -178,10 +186,10 @@ export async function getLeaveRequestsByEmployee(
   } else if (startDate || endDate) {
     where.OR = [];
     if (startDate) {
-      where.OR.push({ tanggalMulai: { gte: new Date(startDate) } });
+      where.OR.push({ tanggalMulai: { gte: new Date(`${startDate}T00:00:00Z`) } });
     }
     if (endDate) {
-      where.OR.push({ tanggalSelesai: { lte: new Date(endDate) } });
+      where.OR.push({ tanggalSelesai: { lte: new Date(`${endDate}T00:00:00Z`) } });
     }
   }
 
@@ -500,9 +508,12 @@ async function ensureLeaveAttendanceForRequest(leaveRequest: any): Promise<numbe
   let guard = 0;
   while (cursor.getTime() <= end.getTime() && guard < 400) {
     guard += 1;
-    // Treat the cursor as pure calendar days (dates were parsed from UTC strings)
+    // Create a leave-attendance record only on days that are NOT configured
+    // as routine holidays by admin (routineDays). Weekend days are covered by
+    // the routine config when the admin includes Sabtu/Minggu; a day is
+    // skipped here when and only when it matches the active routine days.
     const dayUTC = new Date(Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth(), cursor.getUTCDate()));
-    if (!isWeekend(dayUTC) && !routineDays.includes(DAY_NAMES_ID[dayUTC.getUTCDay()])) {
+    if (!routineDays.includes(DAY_NAMES_ID[dayUTC.getUTCDay()])) {
       const dayStr = jakartaDayFromDateUTC(dayUTC);
       if (!coveredDays.has(dayStr)) {
         toCreate.push({
@@ -744,9 +755,9 @@ export async function getEmployeeLeaveBalance(year: number, employeeId: string):
     throw new Error('Karyawan tidak ditemukan');
   }
 
-  // Count used cuti days in the current year
-  const startOfYear = new Date(`${year}-01-01`);
-  const endOfYear = new Date(`${year}-12-31T23:59:59.999`);
+  // Count used cuti days in the current year (UTC-midnight instants)
+  const startOfYear = new Date(Date.UTC(year, 0, 1));
+  const endOfYear = new Date(Date.UTC(year, 11, 31, 23, 59, 59, 999));
 
   const db = getDb();
   const approvedCutiRequests = await db.leave_requests.findMany({

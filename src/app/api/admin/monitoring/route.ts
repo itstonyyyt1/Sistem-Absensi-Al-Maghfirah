@@ -45,15 +45,38 @@ async function getOverview(request: NextRequest) {
     const dateParam = url.searchParams.get('tanggal');
     const statusFilter = url.searchParams.get('status');
 
-    // Tanggal yang dihitung: hari ini jika parameter tidak diberikan
-    const baseDate = dateParam ? new Date(`${dateParam}T00:00:00`) : new Date();
-    const startOfDay = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate());
-    const endOfDay = new Date(startOfDay);
-    endOfDay.setHours(23, 59, 59, 999);
+    // Hari yang dihitung: dari parameter (format YYYY-MM-DD, tanggal Jakarta),
+    // atau hari ini dalam Zona Waktu Jakarta jika parameter tidak diberikan.
+    // attendance.tanggal disimpan sebagai 17:00 UTC hari D-1 (= 00:00 WIB hari D),
+    // sedangkan batas leave/holiday disimpan sebagai tengah malam UTC — jadi dua
+    // konvensi window berbeda (lihat getChart7Days di file ini).
+    const now = new Date();
+    let y: number, m: number, d: number;
+    if (dateParam) {
+      const parts = dateParam.split('-').map(Number);
+      y = parts[0]; m = parts[1] - 1; d = parts[2];
+    } else {
+      const jakartaNow = new Date(now.getTime() + 7 * 60 * 60 * 1000);
+      y = jakartaNow.getUTCFullYear();
+      m = jakartaNow.getUTCMonth();
+      d = jakartaNow.getUTCDate();
+    }
+
+    // Window hari Jakarta D: [dayStart, dayEndExclusive) — 17:00 UTC D-1 s.d. 17:00 UTC D
+    const dayStart = new Date(Date.UTC(y, m, d - 1, 17, 0, 0, 0));
+    const dayEndExclusive = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
 
     const dayWhere = {
-      tanggal: { gte: startOfDay, lte: endOfDay },
+      tanggal: { gte: dayStart, lt: dayEndExclusive },
       deletedAt: null,
+    };
+
+    // Leave/holiday bounds (tengah malam UTC) memakai tes overlap:
+    // rentang mencakup hari Jakarta D  <=>  tanggalMulai < dayEndExclusive
+    //                                    AND tanggalSelesai >= dayStart
+    const dayOverlapWhere = {
+      tanggalMulai: { lt: dayEndExclusive },
+      tanggalSelesai: { gte: dayStart },
     };
 
     // Ensure any approved leave requests have attendance records created first
@@ -88,8 +111,7 @@ async function getOverview(request: NextRequest) {
         employeeId: { in: Array.from(existingEmployeeIds) },
         status: 'pending',
         deletedAt: null,
-        tanggalMulai: { lte: endOfDay },
-        tanggalSelesai: { gte: startOfDay },
+        ...dayOverlapWhere,
       },
     });
 
@@ -128,7 +150,7 @@ async function getOverview(request: NextRequest) {
           },
           attendances: {
             where: {
-              tanggal: { gte: startOfDay, lte: endOfDay },
+              tanggal: { gte: dayStart, lt: dayEndExclusive },
               deletedAt: null,
             },
           },
@@ -136,8 +158,7 @@ async function getOverview(request: NextRequest) {
             where: {
               status: 'pending',
               deletedAt: null,
-              tanggalMulai: { lte: endOfDay },
-              tanggalSelesai: { gte: startOfDay },
+              ...dayOverlapWhere,
             },
           },
         },
@@ -318,8 +339,10 @@ async function getHolidayMonitoring(request: NextRequest) {
     const url = new URL(request.url);
     const year = parseInt(url.searchParams.get('year') || new Date().getFullYear().toString());
 
-    const startDate = new Date(year, 0, 1);
-    const endDate = new Date(year, 11, 31, 23, 59, 59);
+    // Holiday bounds are UTC-midnight instants; use explicit UTC year boundaries
+    // (a UTC server's local midnight == UTC midnight, but be explicit).
+    const startDate = new Date(Date.UTC(year, 0, 1));
+    const endDate = new Date(Date.UTC(year, 11, 31, 23, 59, 59, 999));
 
     const totalHolidays = await db.holidays.count({
       where: {

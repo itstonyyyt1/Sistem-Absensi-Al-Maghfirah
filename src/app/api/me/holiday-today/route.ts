@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authenticate } from '@/lib/auth-middleware';
 import { getDb } from '@/lib/db';
+import { getJakartaDayBounds, getDayIndexInJakarta, getCurrentDateInJakarta, getTodayStartInJakarta } from '@/lib/utils';
+import { DAY_NAMES_ID } from '@/services/routine-holiday.service';
 
 /**
  * GET /api/me/holiday-today
@@ -8,6 +10,10 @@ import { getDb } from '@/lib/db';
  * - Apakah hari ini merupakan hari libur (nasional/khusus/collective atau rutin)
  *   sesuai data Manajemen Hari Libur (admin)
  * - Pengajuan izin/sakit/cuti yang SUDAH DISETUJUI admin dan mencakup hari ini
+ *
+ * Semua perbandingan tanggal memakai hari JAKARTA (server Vercel berjalan
+ * UTC; batas tanggal disimpan sebagai tengah malam UTC), sehingga konsisten
+ * dengan validasi backend di processCheckIn.
  */
 export async function GET(request: NextRequest) {
   const authResult = await authenticate(request, ['karyawan']);
@@ -21,34 +27,34 @@ export async function GET(request: NextRequest) {
 
   try {
     const db = getDb();
-    // Batas-batas waktu hari ini (local server time)
+
+    // Batas-batas hari ini dalam Zona Waktu Jakarta:
+    // dayStart = 00:00 WIB hari ini (17:00 UTC hari sebelumnya),
+    // dayEndExclusive = 00:00 WIB hari berikutnya.
     const now = new Date();
-    const startOfToday = new Date(now);
-    startOfToday.setHours(0, 0, 0, 0);
-    const endOfToday = new Date(now);
-    endOfToday.setHours(23, 59, 59, 999);
+    const { dayStart, dayEndExclusive } = getJakartaDayBounds(now);
 
-    // Nama hari hari ini dalam bahasa Indonesia untuk cocokan hari libur rutin
-    const DAY_NAMES_ID = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
-    const todayName = DAY_NAMES_ID[now.getDay()];
+    // Nama hari hari ini (Jakarta) untuk cocokan hari libur rutin
+    const todayName = DAY_NAMES_ID[getDayIndexInJakarta(now)] ?? null;
 
-    // 1. Hari libur spesifik (nasional/khusus/collective_leave) yang mencakup hari ini
+    // 1. Hari libur spesifik (nasional/khusus/collective_leave) yang mencakup
+    //    hari Jakarta ini (overlap: batas disimpan sebagai tengah malam UTC)
     const specificHolidays = await db.holidays.findMany({
       where: {
         deletedAt: null,
         jenis: { not: 'rutin' },
-        tanggalMulai: { lte: endOfToday },
-        tanggalSelesai: { gte: startOfToday },
+        tanggalMulai: { lt: dayEndExclusive },
+        tanggalSelesai: { gte: dayStart },
       },
     });
 
-    // 2. Hari libur rutin (Sabtu/Minggu) - cocokkan nama hari
+    // 2. Hari libur rutin - cocokkan nama hari yang terkonfigurasi admin
     const routineHolidays = await db.holidays.findMany({
       where: {
         deletedAt: null,
         jenis: 'rutin',
-        tanggalMulai: { lte: endOfToday },
-        tanggalSelesai: { gte: startOfToday },
+        tanggalMulai: { lt: dayEndExclusive },
+        tanggalSelesai: { gte: dayStart },
       },
     });
 
@@ -73,7 +79,7 @@ export async function GET(request: NextRequest) {
         keterangan: h.keterangan,
         namaHari: h.nama,
       };
-    } else if (routineHolidays.length > 0) {
+    } else if (routineHolidays.length > 0 && todayName) {
       const matching = routineHolidays.find((h) => {
         try {
           const hari: string[] = JSON.parse(h.namaHari || '[]');
@@ -94,21 +100,23 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // 3. Pengajuan izin/sakit/cuti yang SUDAH DISETUJUI dan mencakup hari ini
+    // 3. Pengajuan izin/sakit/cuti yang SUDAH DISETUJUI dan mencakup
+    //    hari Jakarta ini
     const approvedLeaves = await db.leave_requests.findMany({
       where: {
         deletedAt: null,
         employeeId: authResult.user!.id,
         status: 'approved',
-        tanggalMulai: { lte: endOfToday },
-        tanggalSelesai: { gte: startOfToday },
+        tanggalMulai: { lt: dayEndExclusive },
+        tanggalSelesai: { gte: dayStart },
       },
       orderBy: { createdAt: 'desc' },
     });
 
     return NextResponse.json({
       data: {
-        today: startOfToday.toISOString(),
+        today: getTodayStartInJakarta().toISOString(),
+        todayJakarta: getCurrentDateInJakarta(),
         isTodayHoliday,
         holiday,
         approvedLeaves: approvedLeaves.map((l) => ({
