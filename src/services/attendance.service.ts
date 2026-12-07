@@ -81,7 +81,7 @@ export async function processCheckIn(
   if (isNonWorking) {
     // First check if it's a specific holiday
     const isHolidayToday = await isHoliday(today);
-    if (isHolidayToday.isHoliday) {
+    if (isHolidayToday) {
       throw new Error('Hari libur. Tidak bisa absen');
     }
     // Otherwise it's a routine holiday (weekend that is configured as non-working)
