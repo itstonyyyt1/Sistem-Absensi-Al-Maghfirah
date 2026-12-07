@@ -2,6 +2,7 @@
 // Digunakan untuk absensi otomatis pada hari libur rutin
 
 import { getDb } from '@/lib/db';
+import { getDayIndexInJakarta } from '@/lib/utils';
 
 /**
  * Nama hari dalam bahasa Indonesia (array indexed by day of week)
@@ -305,25 +306,44 @@ export async function forceDeleteRoutineHoliday(id: string): Promise<{
  */
 export async function isRoutineHoliday(date: Date): Promise<boolean> {
   const db = getDb();
-  const dayOfWeek = date.getDay(); // 0 = Minggu, 6 = Sabtu
-  const dayName = dayOfWeek === 0 ? 'Minggu' : dayOfWeek === 6 ? 'Sabtu' : null;
 
-  if (!dayName) {
+  // Tentukan hari berdasarkan zona waktu Jakarta (WIB).
+  const dayOfWeek = getDayIndexInJakarta(date);
+
+  if (dayOfWeek !== 0 && dayOfWeek !== 6) {
     return false;
   }
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const dayName = DAY_NAMES_ID[dayOfWeek];
+
+  // Ambil tanggal kalender Jakarta dari tanggal yang diperiksa.
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+
+  const year = parts.find(p => p.type === 'year')?.value;
+  const month = parts.find(p => p.type === 'month')?.value;
+  const day = parts.find(p => p.type === 'day')?.value;
+
+  if (!year || !month || !day) {
+    return false;
+  }
+
+  // Samakan tanggal pembanding dengan format tanggal di database.
+  const jakartaDate = new Date(`${year}-${month}-${day}T00:00:00.000Z`);
 
   const holidays = await db.holidays.findMany({
     where: {
       jenis: 'rutin',
       deletedAt: null,
       tanggalMulai: {
-        lte: today,
+        lte: jakartaDate,
       },
       tanggalSelesai: {
-        gte: today,
+        gte: jakartaDate,
       },
     },
   });
