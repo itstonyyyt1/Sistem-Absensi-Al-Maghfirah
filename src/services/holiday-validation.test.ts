@@ -145,19 +145,22 @@ describe('holiday.service.isHoliday (object variant)', () => {
 
   it('detects an active national holiday (single-day, on its own Jakarta day)', async () => {
     // Akar-cause scenario: a single-day holiday is stored as UTC midnight of
-    // its calendar day. Friday 2026-12-04 00:00 WIB is queried with
-    // dayStart = 17:00 UTC 12-03; the overlap window must still match.
+    // its calendar day. The holiday on Kamis 2026-12-03 (WIB) is stored at
+    // 2026-12-03 00:00 UTC. We query Kamis 2026-12-03 00:00 WIB
+    // (= 2026-12-02 17:00 UTC), whose dayStart is 17:00 UTC 12-02; the
+    // overlap window must still match even though a naive inclusive
+    // comparison would miss the single-day holiday.
     holidays.findFirst.mockResolvedValue({
       id: 'h-1',
       nama: 'Libur Nasional',
       jenis: 'nasional',
-      tanggalMulai: new Date(Date.UTC(2026, 11, 3)), // Jumat 00:00 UTC
+      tanggalMulai: new Date(Date.UTC(2026, 11, 3)), // Kamis 12-03 00:00 UTC
       tanggalSelesai: new Date(Date.UTC(2026, 11, 3)),
       deletedAt: null,
     });
 
-    const friday0000WIB = new Date(Date.UTC(2026, 11, 2, 17, 0, 0, 0)); // Jumat 00:00 WIB
-    const result = await isHolidayObject(friday0000WIB);
+    const thursday0000WIB = new Date(Date.UTC(2026, 11, 2, 17, 0, 0, 0)); // Kamis 12-03 00:00 WIB
+    const result = await isHolidayObject(thursday0000WIB);
     expect(result.isHoliday).toBe(true);
     expect(result.holiday.id).toBe('h-1');
 

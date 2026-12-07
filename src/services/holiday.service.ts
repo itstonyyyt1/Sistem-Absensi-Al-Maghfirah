@@ -290,8 +290,11 @@ export async function getHolidaysByType(jenis: HolidayJenis) {
  */
 export async function getHolidaysByTypeAndYear(jenis: HolidayJenis, year: string) {
   const db = getDb();
-  const startDate = new Date(`${year}-01-01`);
-  const endDate = new Date(`${year}-12-31T23:59:59.999Z`);
+  const yearNum = Number(year);
+  // Batas tahun eksplisit UTC (konsisten dengan seluruh kode yang sudah
+  // timezone-aware; tidak bergantung zona waktu lokal server).
+  const startDate = new Date(Date.UTC(yearNum, 0, 1));
+  const endDate = new Date(Date.UTC(yearNum, 11, 31, 23, 59, 59, 999));
 
   return await db.holidays.findMany({
     where: {
@@ -321,8 +324,11 @@ export async function getHolidaysByTypeAndYear(jenis: HolidayJenis, year: string
  */
 export async function getHolidaysByYear(year: string) {
   const db = getDb();
-  const startDate = new Date(`${year}-01-01`);
-  const endDate = new Date(`${year}-12-31T23:59:59.999Z`);
+  const yearNum = Number(year);
+  // Batas tahun eksplisit UTC (konsisten dengan seluruh kode yang sudah
+  // timezone-aware; tidak bergantung zona waktu lokal server).
+  const startDate = new Date(Date.UTC(yearNum, 0, 1));
+  const endDate = new Date(Date.UTC(yearNum, 11, 31, 23, 59, 59, 999));
 
   return await db.holidays.findMany({
     where: {

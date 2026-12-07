@@ -94,15 +94,17 @@ const dayIndex = new Date(Date.UTC(tahun, bulan - 1, day)).getUTCDay();
 
 ## D. Hasil Pengujian
 
-Berikut hasil pengujian yang benar-benar dijalankan:
+Berikut hasil pengujian yang benar-benar dijalankan (**pelaksanaan terakhir, setelah seluruh perbaikan + follow-up selesai**):
 
 | Perintah | Status | Keterangan |
 |----------|--------|--------------|
 | `vitest run src/services/holiday-validation.test.ts` | ✅ 31/31 passed | Unit test skenario lengkap validasi hari libur |
 | `npm test` | ✅ 42/42 passed | Semua test (termasuk auth.service.test.ts) |
 | `npx tsc --noEmit` | ✅ Exit 0 | TypeScript tidak ada error |
-| `npx eslint` (12 file) | ✅ Exit 0 | Tidak ada warning/error ESLint |
-| `npm run build` | ✅ Build success | Produksi berhasil dibangun, semua API route terdeteksi |
+| `npx eslint` (file terdampak) | ✅ Exit 0 | Tidak ada warning/error ESLint |
+| `npm run build` | ✅ Exit 0 | Produksi berhasil dibangun, semua API route terdeteksi |
+
+> Review adversarial 5 dimensi (21 agen) telah dijalankan di atas seluruh diff: dua perbaikan inti (destructuring `.isHoliday` di `attendance.service.ts` dan clamp lembur `setUTCHours(14)`) **dikonfirmasi benar**. Dua item minor hasil review (komentar tanggal salah di file test, dan helper by-year yang masih memakai `new Date('YYYY-…')` implisit) telah diperbaiki, lalu seluruh rangkaian pengujian di atas dijalankan ulang dan lulus.
 
 ### Detail Test `holiday-validation.test.ts`
 
@@ -167,8 +169,11 @@ Test suite mencakup skenario berikut (semua passing):
 
 ### Item yang sudah selesai (audit-flag-only, sudah benar):
 - ✅ `schedule.service getHolidaysStats` gunakan `new Date(now.getFullYear(), 0, 1)` - hanya untuk statistik, aman di server UTC
-- ✅ `holiday.service` by-year helper patterns menggunakan date-only/Z-suffixed ISO strings - sudah aman
+- ✅ `holiday.service` helper `getHolidaysByTypeAndYear` & `getHolidaysByYear` — telah dinormalisasi ke `Date.UTC(year, …)` eksplisit (nol perubahan perilaku; tidak ada caller di codebase, jadi tidak ada dampak runtime)
 - ✅ `RiwayatScreens.tsx` display label - hanya tampilan, tidak berpengaruh pada logika hari libur
+
+### Item yang DISENGKAKAN (dead code, sengaja tidak dihapus):
+- `getHolidayMonitoring` di `src/app/api/admin/monitoring/route.ts` + branch `?type=holidays`: menduplikasi logika `src/app/api/admin/monitoring/holidays/route.ts` dan **tidak punya caller UI** (halaman admin hanya memakai `?tanggal=` dan `?type=chart`). Tidak dihapus karena (1) batasan proyek melarang penghapusan kode/file tanpa instruksi eksplisit, dan (2) endpoint API publik bisa punya consumer eksternal. Keduanya sudah memakai batas tahun UTC eksplisit, jadi aman secara timezone.
 
 ### Hal yang Perlu Dikerjakan oleh Anda:
 
