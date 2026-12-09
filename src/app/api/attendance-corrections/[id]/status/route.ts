@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { updateAttendanceCorrectionStatus } from '@/services/attendance-correction.service';
 import { updateAttendanceCorrectionSchema } from '@/validations/attendance.validation';
-import { authenticate } from '@/lib/auth-middleware';
+import { authenticate, renderAuthError } from '@/lib/auth-middleware';
 
 // PUT /api/attendance-corrections/[id]/status - Update correction status (admin only)
 export async function PUT(request: NextRequest, context: { params: Promise<{ id: string }> }) {
@@ -9,7 +9,7 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
     // Authenticate user
     const authResult = await authenticate(request, ['admin']);
     if (!authResult.isAuthenticated) {
-      return NextResponse.json({ error: authResult.error || 'Tidak terautentikasi' }, { status: 401 });
+      return renderAuthError(authResult);
     }
 
     const { id } = await context.params;

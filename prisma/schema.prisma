@@ -97,6 +97,7 @@ model employees {
   leave_requests          leave_requests[]         @relation("employee_leave_requests")
   approved_leave_requests leave_requests[]         @relation("approvedBy_leave_requests")
   quiz_submissions        quiz_submissions[]
+  sessions                sessions[]
   work_schedules          work_schedules[]
 
   @@index([jabatanKode])
@@ -241,4 +242,23 @@ model holiday_sync_logs {
 
   @@index([action, createdAt])
   @@index([year])
+}
+
+model sessions {
+  id              String    @id @default(cuid())
+  userId          String    @unique
+  userAgent       String?
+  ipAddress       String?
+  createdAt       DateTime  @default(now())
+  lastActivity    DateTime  @updatedAt
+  expiresAt       DateTime
+  absoluteExpiresAt DateTime
+  isActive        Boolean   @default(true)
+
+  user            employees @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@index([absoluteExpiresAt])
+  @@index([isActive])
 }

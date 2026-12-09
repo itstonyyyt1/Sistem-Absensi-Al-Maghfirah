@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import * as z from 'zod';
-import { verifyToken } from '@/lib/auth';
+import { authenticate, renderAuthError } from '@/lib/auth-middleware';
 import { changePassword } from '@/services/auth.service';
 import { changePasswordSchema } from '@/validations/auth.validation';
 
@@ -14,17 +14,12 @@ function getZodErrorMessage(error: z.ZodError): string {
 
 export async function PUT(request: NextRequest) {
   try {
-    // Get token from cookie
-    const token = request.cookies.get('auth-token')?.value;
-
-    if (!token) {
-      return NextResponse.json({ error: 'Tidak ada token' }, { status: 401 });
-    }
-
-    // Verify token
-    const payload = verifyToken(token);
-    if (!payload) {
-      return NextResponse.json({ error: 'Token tidak valid' }, { status: 401 });
+    // Mandatory session gate: a valid, unexpired server-side session is
+    // required before the password may be changed (check-only, never
+    // extends the idle timeout).
+    const auth = await authenticate(request);
+    if (!auth.isAuthenticated || !auth.user) {
+      return renderAuthError(auth);
     }
 
     const body = await request.json();
@@ -38,14 +33,19 @@ export async function PUT(request: NextRequest) {
       );
     }
 
-    // Change password
+    // Change password. NOTE: changePassword() destroys ALL of the user's
+    // sessions (single-device enforcement), so the very session that made
+    // this request is invalidated as well. The client must re-login.
     await changePassword(
-      payload.id,
+      auth.user.id,
       validated.data.currentPassword,
       validated.data.newPassword
     );
 
-    return NextResponse.json({ message: 'Password berhasil diubah' });
+    return NextResponse.json({
+      message: 'Password berhasil diubah',
+      requiresReLogin: true,
+    });
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : 'Terjadi kesalahan' },

@@ -20,6 +20,7 @@ import {
   ChevronDown,
   ChevronRight,
   UserCheck,
+  MapPin,
   type LucideIcon,
 } from "lucide-react";
 
@@ -76,7 +77,6 @@ export type ScreenId =
   // Laporan & Rekap
   | "laporan-rekap"
   | "detail-laporan";
-
 
 /** Daftar halaman yang boleh diakses oleh setiap role. */
 const KARYAWAN_SCREEN_IDS = new Set<ScreenId>([
@@ -162,7 +162,11 @@ export const KARYAWAN_NAV: NavItem[] = [
       { id: "absensi-masuk", label: "Masuk", icon: ChevronRight },
       { id: "absensi-pulang", label: "Pulang", icon: ChevronRight },
       { id: "absensi-masuk-lembur", label: "Masuk Lembur", icon: ChevronRight },
-      { id: "absensi-pulang-lembur", label: "Pulang Lembur", icon: ChevronRight },
+      {
+        id: "absensi-pulang-lembur",
+        label: "Pulang Lembur",
+        icon: ChevronRight,
+      },
     ],
   },
   {
@@ -183,8 +187,16 @@ export const KARYAWAN_NAV: NavItem[] = [
 
 export const ADMIN_NAV: NavItem[] = [
   { id: "dashboard-admin", label: "Dashboard", icon: Home },
-  { id: "monitoring-absensi", label: "Monitoring Absensi", icon: CalendarCheck },
-  { id: "persetujuan-pengajuan", label: "Persetujuan Pengajuan", icon: ClipboardCheck },
+  {
+    id: "monitoring-absensi",
+    label: "Monitoring Absensi",
+    icon: CalendarCheck,
+  },
+  {
+    id: "persetujuan-pengajuan",
+    label: "Persetujuan Pengajuan",
+    icon: ClipboardCheck,
+  },
   { id: "koreksi-absensi", label: "Koreksi Absensi", icon: PencilLine },
   {
     id: "data-karyawan-group",
@@ -192,31 +204,17 @@ export const ADMIN_NAV: NavItem[] = [
     icon: Database,
     children: [
       { id: "data-karyawan", label: "Lihat Data Karyawan", icon: Users },
-      { id: "tambah-data-karyawan", label: "Tambah Data Karyawan", icon: ChevronRight },
-      { id: "edit-data-karyawan", label: "Edit Data Karyawan", icon: ChevronRight },
+      {
+        id: "tambah-data-karyawan",
+        label: "Tambah Data Karyawan",
+        icon: ChevronRight,
+      },
+      {
+        id: "edit-data-karyawan",
+        label: "Edit Data Karyawan",
+        icon: ChevronRight,
+      },
       { id: "tambah-jabatan", label: "Tambah Jabatan", icon: ChevronRight },
-    ],
-  },
-  {
-    id: "kuis-group",
-    label: "Kuis Sejarah Islam",
-    icon: BookOpen,
-    children: [
-      { id: "manajemen-kuis", label: "Lihat Pertanyaan", icon: ChevronRight },
-      { id: "tambah-pertanyaan", label: "Tambah Pertanyaan", icon: ChevronRight },
-      { id: "edit-pertanyaan", label: "Edit Pertanyaan", icon: ChevronRight },
-      { id: "statistik-kuis", label: "Statistik Hasil Kuis", icon: BarChart3 },
-    ],
-  },
-  {
-    id: "hari-libur-group",
-    label: "Manajemen Hari Libur",
-    icon: CalendarRange,
-    children: [
-      { id: "manajemen-hari-libur", label: "Daftar Hari Libur", icon: ChevronRight },
-      { id: "tambah-hari-libur", label: "Tambah Hari Libur", icon: ChevronRight },
-      { id: "edit-hari-libur", label: "Edit Hari Libur", icon: ChevronRight },
-      { id: "pengaturan-hari-libur-rutin", label: "Pengaturan Hari Libur Rutin", icon: ChevronRight },
     ],
   },
   {
@@ -225,7 +223,70 @@ export const ADMIN_NAV: NavItem[] = [
     icon: BarChart3,
     children: [
       { id: "laporan-rekap", label: "Laporan Kehadiran", icon: ChevronRight },
-      { id: "detail-laporan", label: "Detail Laporan (perkaryawan)", icon: ChevronRight },
+      {
+        id: "detail-laporan",
+        label: "Detail Laporan (perkaryawan)",
+        icon: ChevronRight,
+      },
+    ],
+  },
+  {
+    id: "kuis-group",
+    label: "Kuis Sejarah Islam",
+    icon: BookOpen,
+    children: [
+      { id: "manajemen-kuis", label: "Lihat Pertanyaan", icon: ChevronRight },
+      {
+        id: "tambah-pertanyaan",
+        label: "Tambah Pertanyaan",
+        icon: ChevronRight,
+      },
+      { id: "edit-pertanyaan", label: "Edit Pertanyaan", icon: ChevronRight },
+      { id: "statistik-kuis", label: "Statistik Hasil Kuis", icon: BarChart3 },
+    ],
+  },
+  {
+    id: "jadwal-kerja-group",
+    label: "Jadwal Kerja",
+    icon: Clock,
+    children: [
+      {
+        id: "daftar-jadwal-kerja-custom",
+        label: "Daftar Jadwal Kerja Custom",
+        icon: ChevronRight,
+      },
+      {
+        id: "tambah-jadwal-kerja-custom",
+        label: "Tambah Jadwal Kerja Custom",
+        icon: ChevronRight,
+      },
+      {
+        id: "edit-jadwal-kerja-custom",
+        label: "Edit Jadwal Kerja Custom",
+        icon: ChevronRight,
+      },
+      {
+        id: "jadwal-kerja-default",
+        label: "Jadwal Kerja Default",
+        icon: ChevronRight,
+      },
+    ],
+  },
+  {
+    id: "pengaturan-gps-group",
+    label: "Pengaturan Lokasi GPS",
+    icon: MapPin,
+    children: [
+      {
+        id: "pengaturan-lokasi-gps",
+        label: "Daftar Lokasi GPS",
+        icon: ChevronRight,
+      },
+      {
+        id: "tambah-lokasi-gps",
+        label: "Tambah Lokasi GPS",
+        icon: ChevronRight,
+      },
     ],
   },
   {
@@ -233,14 +294,16 @@ export const ADMIN_NAV: NavItem[] = [
     label: "Pengaturan",
     icon: Settings,
     children: [
-      { id: "daftar-jadwal-kerja-custom", label: "Daftar Jadwal Kerja Custom", icon: ChevronRight },
-      { id: "tambah-jadwal-kerja-custom", label: "Tambah Jadwal Kerja Custom", icon: ChevronRight },
-      { id: "edit-jadwal-kerja-custom", label: "Edit Jadwal Kerja Custom", icon: ChevronRight },
-      { id: "jadwal-kerja-default", label: "Jadwal Kerja Default", icon: ChevronRight },
-      { id: "pengaturan-lokasi-gps", label: "Pengaturan Lokasi GPS", icon: ChevronRight },
-      { id: "tambah-lokasi-gps", label: "Tambah Lokasi GPS", icon: ChevronRight },
-      { id: "pengaturan-akun-admin", label: "Pengaturan Akun Admin", icon: ChevronRight },
-      { id: "ubah-password-admin", label: "Ubah Password Admin", icon: ChevronRight },
+      {
+        id: "pengaturan-akun-admin",
+        label: "Pengaturan Akun Admin",
+        icon: ChevronRight,
+      },
+      {
+        id: "ubah-password-admin",
+        label: "Ubah Password Admin",
+        icon: ChevronRight,
+      },
     ],
   },
 ];
@@ -264,7 +327,12 @@ export function getBreadcrumb(
   role: Role,
   screenId: ScreenId,
   userName?: string,
-): { crumbs: string[]; pageTitle: string; pageSubtitle?: string; pageIcon: LucideIcon } {
+): {
+  crumbs: string[];
+  pageTitle: string;
+  pageSubtitle?: string;
+  pageIcon: LucideIcon;
+} {
   const nav = role === "admin" ? ADMIN_NAV : KARYAWAN_NAV;
   const found = findNavItem(nav, screenId);
   if (!found) {
@@ -272,7 +340,9 @@ export function getBreadcrumb(
   }
   const crumbs: string[] = [];
   if (found.parent) crumbs.push(found.parent.label);
-  const titleMap: Partial<Record<ScreenId, { title: string; subtitle?: string }>> = {
+  const titleMap: Partial<
+    Record<ScreenId, { title: string; subtitle?: string }>
+  > = {
     "dashboard-karyawan": {
       title: "Dashboard Karyawan",
       subtitle: `Selamat datang, ${userName || "Karyawan"} - Kelola absensi, pengajuan, dan aktivitas kehadiran Anda di sini.`,
@@ -293,9 +363,18 @@ export function getBreadcrumb(
       title: "Absensi Pulang Lembur",
       subtitle: "Catat pulang lembur sesuai lokasi kerja Anda.",
     },
-    "pengajuan-izin": { title: "Pengajuan Izin", subtitle: "Ajukan izin ketidakhadiran Anda." },
-    "pengajuan-sakit": { title: "Pengajuan Sakit", subtitle: "Ajukan ketidakhadiran karena sakit." },
-    "pengajuan-cuti": { title: "Pengajuan Cuti", subtitle: "Ajukan cuti tahunan/melahirkan/lainnya." },
+    "pengajuan-izin": {
+      title: "Pengajuan Izin",
+      subtitle: "Ajukan izin ketidakhadiran Anda.",
+    },
+    "pengajuan-sakit": {
+      title: "Pengajuan Sakit",
+      subtitle: "Ajukan ketidakhadiran karena sakit.",
+    },
+    "pengajuan-cuti": {
+      title: "Pengajuan Cuti",
+      subtitle: "Ajukan cuti tahunan/melahirkan/lainnya.",
+    },
     "riwayat-kehadiran": {
       title: "Riwayat Kehadiran",
       subtitle: "Lihat dan pantau seluruh riwayat kehadiran Anda.",
@@ -304,11 +383,18 @@ export function getBreadcrumb(
       title: "Riwayat Pengajuan",
       subtitle: "Pantau status pengajuan izin, sakit, dan cuti Anda.",
     },
-    "profil-saya": { title: "Profil Saya", subtitle: "Kelola dan perbarui informasi data diri Anda." },
-    "ubah-password": { title: "Ubah Password", subtitle: "Perbarui password akun Anda." },
+    "profil-saya": {
+      title: "Profil Saya",
+      subtitle: "Kelola dan perbarui informasi data diri Anda.",
+    },
+    "ubah-password": {
+      title: "Ubah Password",
+      subtitle: "Perbarui password akun Anda.",
+    },
     "dashboard-admin": {
       title: "Dashboard Admin",
-      subtitle: "Kelola, pantau, dan analisis aktivitas kehadiran seluruh karyawan.",
+      subtitle:
+        "Kelola, pantau, dan analisis aktivitas kehadiran seluruh karyawan.",
     },
     "monitoring-absensi": {
       title: "Monitoring Absensi",
@@ -324,7 +410,8 @@ export function getBreadcrumb(
     },
     "data-karyawan": {
       title: "Lihat Data Karyawan",
-      subtitle: "Lihat dan kelola seluruh data karyawan yang terdaftar dalam sistem.",
+      subtitle:
+        "Lihat dan kelola seluruh data karyawan yang terdaftar dalam sistem.",
     },
     "tambah-data-karyawan": {
       title: "Tambah Data Karyawan",
@@ -358,11 +445,18 @@ export function getBreadcrumb(
       title: "Manajemen Hari Libur",
       subtitle: "Kelola hari libur rutin, nasional, dan khusus.",
     },
-    "tambah-hari-libur": { title: "Tambah Hari Libur", subtitle: "Tambahkan hari libur baru." },
-    "edit-hari-libur": { title: "Edit Hari Libur", subtitle: "Perbarui data hari libur." },
+    "tambah-hari-libur": {
+      title: "Tambah Hari Libur",
+      subtitle: "Tambahkan hari libur baru.",
+    },
+    "edit-hari-libur": {
+      title: "Edit Hari Libur",
+      subtitle: "Perbarui data hari libur.",
+    },
     "pengaturan-hari-libur-rutin": {
       title: "Pengaturan Hari Libur Rutin",
-      subtitle: "Atur hari-hari dalam seminggu yang tidak wajib absen (Sabtu/Minggu)."
+      subtitle:
+        "Atur hari-hari dalam seminggu yang tidak wajib absen (Sabtu/Minggu).",
     },
     "laporan-rekap": {
       title: "Laporan Rekap Kehadiran Bulanan",
@@ -370,7 +464,8 @@ export function getBreadcrumb(
     },
     "detail-laporan": {
       title: "Detail Laporan Perkaryawan",
-      subtitle: "Rincian data kehadiran karyawan berdasarkan periode dan jenis laporan.",
+      subtitle:
+        "Rincian data kehadiran karyawan berdasarkan periode dan jenis laporan.",
     },
     "daftar-jadwal-kerja-custom": {
       title: "Daftar Jadwal Kerja Custom",
@@ -385,10 +480,13 @@ export function getBreadcrumb(
       subtitle: "Atur jam kerja default global.",
     },
     "pengaturan-lokasi-gps": {
-      title: "Pengaturan Lokasi GPS",
+      title: "Daftar Lokasi GPS",
       subtitle: "Kelola titik lokasi absensi GPS.",
     },
-    "tambah-lokasi-gps": { title: "Tambah Lokasi GPS", subtitle: "Daftarkan titik lokasi baru." },
+    "tambah-lokasi-gps": {
+      title: "Tambah Lokasi GPS",
+      subtitle: "Daftarkan titik lokasi baru.",
+    },
     "pengaturan-akun-admin": {
       title: "Pengaturan Akun Admin",
       subtitle: "Kelola profil akun administrator.",

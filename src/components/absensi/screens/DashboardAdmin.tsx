@@ -195,8 +195,17 @@ export function DashboardAdmin({
         });
 
         if (chartResponse.ok) {
-          const chartDataResult = await chartResponse.json() as { data?: { label: string; hadir: number; terlambat: number }[] };
-          setChartData((chartDataResult.data || []).map((d: { label: string; hadir: number; terlambat: number }) => ({ hari: d.label, tgl: '', persen: null })));
+          const chartDataResult = await chartResponse.json() as { data?: { hari: string; tgl: string; persen: number | null }[] };
+          setChartData(
+            (chartDataResult.data || []).map((d) => ({
+              hari: d.hari,
+              tgl: d.tgl,
+              // persen sudah dihitung oleh backend dengan rumus:
+              // (hadir + terlambat) / total karyawan aktif × 100.
+              // Clamp ke [0, 100]; biarkan null jika tidak ada data hari tersebut.
+              persen: d.persen != null ? Math.min(100, Math.max(0, d.persen)) : null,
+            }))
+          );
         } else {
           // Fallback to empty array on error
           setChartData([]);
@@ -302,7 +311,7 @@ export function DashboardAdmin({
           </div>
           <div>
             <h2 className="text-xl font-extrabold text-slate-900 sm:text-2xl">
-              Selamat Datang, Admin
+              Selamat Datang, <strong>Admin</strong>
             </h2>
             <p className="text-sm text-slate-600">
               Kelola, pantau, dan analisis aktivitas kehadiran seluruh karyawan <br />

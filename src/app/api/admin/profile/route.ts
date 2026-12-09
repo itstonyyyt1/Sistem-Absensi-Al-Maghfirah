@@ -1,20 +1,25 @@
 import { NextRequest, NextResponse } from "next/server";
+import { authenticate } from "@/lib/auth-middleware";
 import { getAdminProfile, updateAdminProfile } from "@/services/admin.service";
-import { verifyToken } from "@/lib/auth";
 
+// Admin profile endpoints: mandatory session gate (admin role). A valid,
+// active, unexpired server-side session is required; failures return 401
+// JSON (never an HTML redirect) with the standard session-invalid message.
 export async function GET(request: NextRequest) {
   try {
-    const token = request.cookies.get("auth-token")?.value;
-    if (!token) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const auth = await authenticate(request, ["admin"]);
+    if (!auth.isAuthenticated || !auth.user) {
+      return NextResponse.json(
+        {
+          error: auth.error,
+          code: auth.errorCode,
+          requiresLogout: auth.requiresLogout,
+        },
+        { status: auth.errorCode === "FORBIDDEN" ? 403 : 401 }
+      );
     }
 
-    const payload = verifyToken(token);
-    if (!payload || payload.role !== "admin") {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
-
-    const profile = await getAdminProfile(payload.id);
+    const profile = await getAdminProfile(auth.user.id);
     return NextResponse.json({ data: profile });
   } catch (error) {
     return NextResponse.json(
@@ -26,14 +31,16 @@ export async function GET(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
-    const token = request.cookies.get("auth-token")?.value;
-    if (!token) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const payload = verifyToken(token);
-    if (!payload || payload.role !== "admin") {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    const auth = await authenticate(request, ["admin"]);
+    if (!auth.isAuthenticated || !auth.user) {
+      return NextResponse.json(
+        {
+          error: auth.error,
+          code: auth.errorCode,
+          requiresLogout: auth.requiresLogout,
+        },
+        { status: auth.errorCode === "FORBIDDEN" ? 403 : 401 }
+      );
     }
 
     const body = await request.json() as { name?: string; email?: string; telepon?: string };
@@ -46,7 +53,7 @@ export async function PUT(request: NextRequest) {
       );
     }
 
-    const profile = await updateAdminProfile(payload.id, {
+    const profile = await updateAdminProfile(auth.user.id, {
       name,
       email,
       telepon,

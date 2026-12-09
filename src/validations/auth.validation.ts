@@ -10,6 +10,10 @@ export const loginSchema = z.object({
     .max(100, 'Password terlalu panjang'),
   rememberMe: z.boolean().optional().default(false),
   expectedRole: z.enum(['admin', 'karyawan']).optional(),
+  // Server-side session tracking metadata
+  deviceId: z.string().max(200).optional(),
+  userAgent: z.string().max(500).optional(),
+  ipAddress: z.string().max(100).optional(),
 });
 
 // Change password schema

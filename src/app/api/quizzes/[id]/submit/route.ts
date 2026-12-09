@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authenticate } from '@/lib/auth-middleware';
+import { authenticate, renderAuthError } from '@/lib/auth-middleware';
 import { getDb } from '@/lib/db';
 import { quizSubmitSchema } from '@/validations/attendance.validation';
 import { getTodayStartInJakarta, getTomorrowEndInJakarta } from '@/lib/utils';
@@ -16,10 +16,7 @@ export async function POST(
   const authResult = await authenticate(request, ['admin', 'karyawan']);
 
   if (!authResult.isAuthenticated) {
-    return NextResponse.json(
-      { error: authResult.error || 'Tidak terautentikasi' },
-      { status: 401 }
-    );
+    return renderAuthError(authResult);
   }
 
   try {

@@ -1,5 +1,11 @@
 import { getDb } from "@/lib/db";
-import { verifyPassword, generateToken } from "@/lib/auth";
+import {
+  verifyPassword,
+  generateToken,
+  destroyAllUserSessions,
+  takeoverSession,
+  getSessionInfo,
+} from "@/lib/auth";
 import { LoginInput } from "@/validations/auth.validation";
 
 // Login attempt tracking (in-memory, will be replaced with Redis/DB in production)
@@ -81,11 +87,28 @@ export async function login(input: LoginInput) {
   // Reset failed attempts on successful login
   loginAttempts.delete(sanitizedIdentifier);
 
-  // Generate token
+  // Single-device login with session takeover (strategy 4b), enforced
+  // transactionally in the database:
+  // - Condition A: the existing session is active, unexpired, and had
+  //   genuine user activity within the last 2 minutes -> the new login is
+  //   REJECTED and the old session is left untouched.
+  // - Conditions B/C: the session is stale or expired -> the old row is
+  //   deleted and a NEW session with a fresh session ID is created, so any
+  //   token bound to the old session ID becomes invalid immediately.
+  const userAgent = input.userAgent || undefined;
+  const ipAddress = input.ipAddress || undefined;
+  const takeover = await takeoverSession(employee.id, userAgent, ipAddress);
+  if (takeover.outcome === "rejected") {
+    throw new Error(takeover.message);
+  }
+  const sessionId = takeover.sessionId;
+
+  // Generate token with sessionId included
   const token = generateToken({
     id: employee.id,
     email: employee.email,
     role: employee.role as "admin" | "karyawan",
+    sessionId,
   });
 
   return {
@@ -98,14 +121,25 @@ export async function login(input: LoginInput) {
       jabatan: employee.jabatan?.kode ?? null,
     },
     token,
+    sessionId,
   };
 }
 
 /**
  * Get user by ID (for session verification)
+ * Also validates the session if sessionId is provided
  */
-export async function getUserById(id: string) {
+export async function getUserById(id: string, sessionId: string) {
   const db = getDb();
+
+  // The session ID is mandatory: a valid, unexpired session must exist
+  // before the user is resolved. getSessionInfo is check-only — it never
+  // extends the idle timeout (only genuine user activity may do that).
+  const session = await getSessionInfo(sessionId);
+  if (!session || session.userId !== id) {
+    return null;
+  }
+
   const employee = await db.employees.findUnique({
     where: { id },
     select: {
@@ -115,6 +149,7 @@ export async function getUserById(id: string) {
       role: true,
       nip: true,
       isActive: true,
+      fotoUrl: true,
       jabatan: {
         select: {
           kode: true,
@@ -132,6 +167,22 @@ export async function getUserById(id: string) {
     ...employee,
     jabatan: employee.jabatan?.nama ?? null,
   };
+}
+
+/**
+ * Logout user - destroy session
+ */
+export async function logout(sessionId: string) {
+  if (sessionId) {
+    await import("@/lib/auth").then(m => m.destroySession(sessionId));
+  }
+}
+
+/**
+ * Get current user (alias for getUserById for consistency)
+ */
+export async function getCurrentUser(id: string, sessionId: string) {
+  return await getUserById(id, sessionId);
 }
 
 /**
@@ -164,11 +215,14 @@ export async function changePassword(
   const { hashPassword } = await import("@/lib/auth");
   const newPasswordHash = await hashPassword(newPassword);
 
-  // Update password
+  // Update password and destroy all sessions to force re-login
   await db.employees.update({
     where: { id: userId },
     data: { passwordHash: newPasswordHash },
   });
+
+  // Destroy all sessions for this user
+  await destroyAllUserSessions(userId);
 
   return true;
 }
@@ -280,11 +334,4 @@ function recordFailedAttempt(identifier: string) {
  */
 export function clearLoginAttempts(identifier: string) {
   loginAttempts.delete(identifier);
-}
-
-/**
- * Get current user (alias for getUserById for consistency)
- */
-export async function getCurrentUser(id: string) {
-  return await getUserById(id);
 }

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authenticate } from '@/lib/auth-middleware';
+import { authenticate, renderAuthError } from '@/lib/auth-middleware';
 import {
   createWorkScheduleSchema,
 } from '@/validations/schedule.validation';
@@ -18,10 +18,7 @@ export async function GET(request: NextRequest) {
   const authResult = await authenticate(request, ['admin']);
 
   if (!authResult.isAuthenticated) {
-    return NextResponse.json(
-      { error: authResult.error || 'Tidak terautentikasi' },
-      { status: 401 }
-    );
+    return renderAuthError(authResult);
   }
 
   try {
@@ -58,10 +55,7 @@ export async function POST(request: NextRequest) {
   const authResult = await authenticate(request, ['admin']);
 
   if (!authResult.isAuthenticated) {
-    return NextResponse.json(
-      { error: authResult.error || 'Tidak terautentikasi' },
-      { status: 401 }
-    );
+    return renderAuthError(authResult);
   }
 
   try {

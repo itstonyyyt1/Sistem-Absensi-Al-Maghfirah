@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { verifyToken } from "@/lib/auth";
+import { authenticate, renderAuthError } from "@/lib/auth-middleware";
 import {
   getCurrentUserProfile,
   updateCurrentUserProfile,
@@ -7,17 +7,14 @@ import {
 
 export async function GET(request: NextRequest) {
   try {
-    const token = request.cookies.get("auth-token")?.value;
-    if (!token) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    // Mandatory session gate: valid token + active, unexpired server-side
+    // session (check-only, never extends the idle timeout).
+    const auth = await authenticate(request);
+    if (!auth.isAuthenticated || !auth.user) {
+      return renderAuthError(auth);
     }
 
-    const payload = verifyToken(token);
-    if (!payload) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const user = await getCurrentUserProfile(payload.id);
+    const user = await getCurrentUserProfile(auth.user.id);
     if (!user) {
       return NextResponse.json({ error: "User tidak ditemukan" }, { status: 404 });
     }
@@ -33,14 +30,9 @@ export async function GET(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
-    const token = request.cookies.get("auth-token")?.value;
-    if (!token) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const payload = verifyToken(token);
-    if (!payload) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const auth = await authenticate(request);
+    if (!auth.isAuthenticated || !auth.user) {
+      return renderAuthError(auth);
     }
 
     const body = await request.json() as { name?: string; email?: string; telepon?: string; tempatLahir?: string; tanggalLahir?: string; alamat?: string; fotoUrl?: string };
@@ -60,7 +52,7 @@ export async function PUT(request: NextRequest) {
       );
     }
 
-    const user = await updateCurrentUserProfile(payload.id, {
+    const user = await updateCurrentUserProfile(auth.user.id, {
       name: name !== undefined ? name.trim() : undefined,
       email: email !== undefined ? email.trim() : undefined,
       telepon,

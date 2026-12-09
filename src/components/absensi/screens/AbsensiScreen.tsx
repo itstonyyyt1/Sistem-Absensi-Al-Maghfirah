@@ -25,7 +25,7 @@ import {
   InfoRow,
 } from "../shared/ui";
 import { Field, TextArea } from "../shared/form";
-import { LeafletMap } from "../shared/LeafletMap";
+import { LeafletMap, type GpsLocationPoint } from "../shared/LeafletMap";
 import { attendanceApi, meApi, gpsApi } from "../shared/api";
 import { cn, formatTimeInJakarta } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
@@ -211,6 +211,13 @@ export function AbsensiScreen({ jenis }: AbsensiScreenProps) {
     location: { id: string; nama: string; latitude: number; longitude: number };
   } | null>(null);
 
+  // Mode A: semua lokasi GPS aktif (koordinat + radius asli dari DB),
+  // ditampilkan di peta. Urutan daftar tidak boleh dianggap sebagai
+  // "lokasi pengguna".
+  const [activeGpsLocations, setActiveGpsLocations] = React.useState<
+    GpsLocationPoint[]
+  >([]);
+
   const handleDeteksiLokasi = () => {
     if (detectStatus === "loading") return;
     setDetectStatus("loading");
@@ -255,12 +262,13 @@ export function AbsensiScreen({ jenis }: AbsensiScreenProps) {
           setGpsValidation(validation);
         } catch (error) {
           console.error('GPS validation error:', error);
-          // Still set a default validation for display
+          // Mode A: jangan asumsikan radius mana pun — biarkan nilai 0 dan
+          // tampilan akan menampilkan radius asli dari DB via peta/lokasi aktif.
           setGpsValidation({
             isValid: false,
-            distance: 9999,
-            radius: 100,
-            location: { id: '', nama: 'Lokasi tidak valid', latitude: 0, longitude: 0 },
+            distance: 0,
+            radius: 0,
+            location: { id: '', nama: 'Validasi lokasi gagal', latitude: 0, longitude: 0 },
           });
         }
         
@@ -288,9 +296,9 @@ export function AbsensiScreen({ jenis }: AbsensiScreenProps) {
           .then(validation => setGpsValidation(validation))
           .catch(() => setGpsValidation({
             isValid: false,
-            distance: 9999,
-            radius: 100,
-            location: { id: '', nama: 'Lokasi tidak valid', latitude: 0, longitude: 0 },
+            distance: 0,
+            radius: 0,
+            location: { id: '', nama: 'Validasi lokasi gagal', latitude: 0, longitude: 0 },
           }));
         
         setDetectStatus("success");
@@ -326,6 +334,23 @@ export function AbsensiScreen({ jenis }: AbsensiScreenProps) {
       } catch (error) {
         setTodayAttendance({ isLoading: false, error: "Gagal mengambil data absensi", data: null });
       }
+
+      // Mode A: ambil semua lokasi GPS aktif agar peta menampilkan tiap
+      // kandidat lokasi beserta radius aslinya dari database.
+      try {
+        const active = await gpsApi.getActive();
+        setActiveGpsLocations(
+          (active.data ?? []).map((loc: any) => ({
+            id: String(loc.id ?? ""),
+            nama: loc.nama ?? "",
+            latitude: Number(loc.latitude),
+            longitude: Number(loc.longitude),
+            radius: Number(loc.radius ?? 100),
+          }))
+        );
+      } catch (error) {
+        console.error("Failed to fetch active GPS locations:", error);
+      }
     };
     fetchData();
   }, []);
@@ -342,6 +367,20 @@ export function AbsensiScreen({ jenis }: AbsensiScreenProps) {
       month: "short",
       year: "numeric",
     });
+  };
+
+  // Mode A: deskripsi konsisten untuk semua aliran absensi (masuk, pulang,
+  // masuk lembur, pulang lembur) ketika posisi berada di luar SEMUA radius
+  // resmi. Nilai radius/distance diambil dari server (radius asli DB), tidak
+  // pernah dihardcode; jika validasi gagal total (radius 0), bagian jarak
+  // dan radius dilewati agar tidak menampilkan angka fiktif.
+  const getLokasiTidakValidDescription = (
+    v: { distance: number; radius: number; location: { nama: string } }
+  ): string => {
+    let desc = `Anda berada di luar area absensi. Lokasi terdekat: ${v.location.nama || "tidak diketahui"}.`;
+    if (v.distance > 0) desc += ` Jarak dari lokasi: ${v.distance.toFixed(0)} meter.`;
+    if (v.radius > 0) desc += ` Radius yang diizinkan: ${v.radius} meter.`;
+    return desc;
   };
 
   const hasCheckedIn = !!todayAttendance.data?.jamMasuk;
@@ -367,12 +406,12 @@ export function AbsensiScreen({ jenis }: AbsensiScreenProps) {
       if (currentLocation && gpsValidation && !gpsValidation.isValid) {
         toast({
           title: "Lokasi tidak valid",
-          description: `Anda berada ${gpsValidation.distance.toFixed(0)} meter di luar area absensi. Jarak maksimum: ${gpsValidation.radius} meter.`,
+          description: getLokasiTidakValidDescription(gpsValidation),
           variant: "destructive",
         });
         return;
       }
-      
+
       try {
         setIsSubmitting(true);
         const response = await attendanceApi.checkInLembur({
@@ -439,7 +478,7 @@ export function AbsensiScreen({ jenis }: AbsensiScreenProps) {
             if (currentLocation && gpsValidation && !gpsValidation.isValid) {
               toast({
                 title: "Lokasi tidak valid",
-                description: `Anda berada ${gpsValidation.distance.toFixed(0)} meter di luar area absensi.`,
+                description: getLokasiTidakValidDescription(gpsValidation),
                 variant: "destructive",
               });
               return;
@@ -503,7 +542,7 @@ export function AbsensiScreen({ jenis }: AbsensiScreenProps) {
             if (currentLocation && gpsValidation && !gpsValidation.isValid) {
               toast({
                 title: "Lokasi tidak valid",
-                description: `Anda berada ${gpsValidation.distance.toFixed(0)} meter di luar area absensi. Jarak maksimum: ${gpsValidation.radius} meter.`,
+                description: getLokasiTidakValidDescription(gpsValidation),
                 variant: "destructive",
               });
               return;
@@ -543,7 +582,7 @@ export function AbsensiScreen({ jenis }: AbsensiScreenProps) {
     if (currentLocation && gpsValidation && !gpsValidation.isValid) {
       toast({
         title: "Lokasi tidak valid",
-        description: `Anda berada ${gpsValidation.distance.toFixed(0)} meter di luar area absensi. Jarak maksimum: ${gpsValidation.radius} meter.`,
+        description: getLokasiTidakValidDescription(gpsValidation),
         variant: "destructive",
       });
       return;
@@ -588,7 +627,7 @@ export function AbsensiScreen({ jenis }: AbsensiScreenProps) {
     if (currentLocation && gpsValidation && !gpsValidation.isValid) {
       toast({
         title: "Lokasi tidak valid",
-        description: `Anda berada ${gpsValidation.distance.toFixed(0)} meter di luar area absensi. Jarak maksimum: ${gpsValidation.radius} meter.`,
+        description: getLokasiTidakValidDescription(gpsValidation),
         variant: "destructive",
       });
       return;
@@ -911,7 +950,7 @@ export function AbsensiScreen({ jenis }: AbsensiScreenProps) {
             <LeafletMap
               latitude={currentLocation?.latitude ?? (detectInfo ? parseFloat(detectInfo.lat) : -6.8925)}
               longitude={currentLocation?.longitude ?? (detectInfo ? parseFloat(detectInfo.lng) : 107.6097)}
-              radius={100}
+              locations={activeGpsLocations}
               readonly
             />
             {detectStatus === "success" && currentLocation && (
@@ -956,9 +995,30 @@ export function AbsensiScreen({ jenis }: AbsensiScreenProps) {
                 <p className={`text-sm font-bold ${gpsValidation.isValid ? 'text-emerald-900' : 'text-amber-900'}`}>
                   {gpsValidation.isValid ? 'Anda berada di dalam area absensi' : 'Anda berada di luar area absensi'}
                 </p>
-                <p className="text-xs text-emerald-700">
-                  Jarak: {gpsValidation.distance.toFixed(0)} meter (Radius: {Math.max(gpsValidation.radius, 100)} meter) &middot; {gpsValidation.location?.nama ?? 'Lokasi Kantor Pusat'}
-                </p>
+                {gpsValidation.isValid ? (
+                  <p className="text-xs text-emerald-700">
+                    {gpsValidation.location.nama || "Lokasi absensi aktif"} &middot; Jarak: {gpsValidation.distance.toFixed(0)} meter &middot; Radius: {gpsValidation.radius} meter
+                  </p>
+                ) : (
+                  <>
+                    {gpsValidation.radius > 0 ? (
+                      <p className="text-xs text-amber-700">
+                        Lokasi terdekat: {gpsValidation.location.nama || "tidak diketahui"} &middot; Jarak dari lokasi: {gpsValidation.distance.toFixed(0)} meter &middot; Radius yang diizinkan: {gpsValidation.radius} meter
+                      </p>
+                    ) : (
+                      <p className="text-xs text-amber-700">
+                        Validasi lokasi tidak tersedia &middot; Pastikan GPS aktif lalu deteksi ulang
+                      </p>
+                    )}
+                    {typeof currentLocation?.accuracy === "number" && currentLocation.accuracy > 50 && (
+                      <p className="mt-1 text-xs text-amber-700">
+                        Akurasi GPS saat ini rendah (&plusmn;{Math.round(currentLocation.accuracy)} m).
+                        Pastikan di area dengan sinyal lebih baik lalu deteksi ulang — radius tidak
+                        diperbesar otomatis.
+                      </p>
+                    )}
+                  </>
+                )}
               </div>
             </div>
           )}

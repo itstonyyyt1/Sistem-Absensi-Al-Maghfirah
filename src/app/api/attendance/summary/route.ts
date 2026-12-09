@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authenticate } from '@/lib/auth-middleware';
+import { authenticate, renderAuthError } from '@/lib/auth-middleware';
 import { getAttendanceSummaryStats } from '@/services/attendance.service';
 import { backfillLeaveAttendanceThrottled } from '@/services/leave.service';
 import { getFirstDayOfMonth, getFirstDayOfNextMonth } from '@/lib/utils';
@@ -14,10 +14,7 @@ export async function GET(request: NextRequest) {
   const authResult = await authenticate(request, ['karyawan']);
 
   if (!authResult.isAuthenticated) {
-    return NextResponse.json(
-      { error: authResult.error || 'Tidak terautentikasi' },
-      { status: 401 }
-    );
+    return renderAuthError(authResult);
   }
 
   try {

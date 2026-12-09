@@ -45,6 +45,24 @@ const eslintConfig = [...nextCoreWebVitals, ...nextTypescript, {
     "no-useless-escape": "off",
   },
 }, {
+  // CommonJS scripts (.cjs): allow require() and CJS globals
+  files: ["**/*.cjs"],
+  languageOptions: {
+    globals: {
+      require: "readonly",
+      module: "writable",
+      __dirname: "readonly",
+      __filename: "readonly",
+      process: "readonly",
+      console: "readonly",
+      Buffer: "readonly",
+    },
+    sourceType: "commonjs",
+  },
+  rules: {
+    "@typescript-eslint/no-require-imports": "off",
+  },
+}, {
   ignores: ["node_modules/**", ".next/**", "out/**", "build/**", "next-env.d.ts", "examples/**", "skills"]
 }];
 

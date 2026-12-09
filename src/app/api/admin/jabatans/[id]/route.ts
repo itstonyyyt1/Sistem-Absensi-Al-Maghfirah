@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authenticate } from '@/lib/auth-middleware';
+import { authenticate, renderAuthError } from '@/lib/auth-middleware';
 import { getDb } from '@/lib/db';
 
 /**
@@ -10,10 +10,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const authResult = await authenticate(request, ['admin']);
 
   if (!authResult.isAuthenticated) {
-    return NextResponse.json(
-      { error: authResult.error || 'Tidak terautentikasi' },
-      { status: 401 }
-    );
+    return renderAuthError(authResult);
   }
 
   try {
@@ -54,10 +51,7 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
   const authResult = await authenticate(request, ['admin']);
 
   if (!authResult.isAuthenticated) {
-    return NextResponse.json(
-      { error: authResult.error || 'Tidak terautentikasi' },
-      { status: 401 }
-    );
+    return renderAuthError(authResult);
   }
 
   try {

@@ -201,7 +201,11 @@ function EditProfilModal({
   );
 }
 
-export function ProfilSaya() {
+export function ProfilSaya({
+  onProfileUpdated,
+}: {
+  onProfileUpdated?: (user: { fotoUrl?: string | null }) => void;
+} = {}) {
   const [showEdit, setShowEdit] = React.useState<"pribadi" | "kontak" | null>(null);
   const [profil, setProfil] = React.useState<ProfilKaryawan | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -262,6 +266,7 @@ export function ProfilSaya() {
 
       const data = await response.json() as { user: { id: string; name: string; email: string; nip: string; jabatan: string; telepon?: string | null; tempatLahir?: string | null; tanggalLahir?: string | null; alamat?: string | null; fotoUrl?: string | null; avatarColor?: string | null } };
       setProfil(data.user);
+      onProfileUpdated?.(data.user);
     } catch (err: any) {
       alert(err.message || "Gagal mengunggah foto");
     } finally {

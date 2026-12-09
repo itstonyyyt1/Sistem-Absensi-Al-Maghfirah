@@ -2,6 +2,14 @@
 
 import * as React from "react";
 
+export interface GpsLocationPoint {
+  id?: string;
+  nama?: string;
+  latitude: number;
+  longitude: number;
+  radius: number;
+}
+
 interface LeafletMapProps {
   latitude: number;
   longitude: number;
@@ -9,6 +17,12 @@ interface LeafletMapProps {
   onMapClick?: (lat: number, lng: number) => void;
   height?: string;
   readonly?: boolean;
+  /**
+   * Mode A: daftar lokasi GPS aktif dari database. Setiap lokasi
+   * ditampilkan sebagai marker + lingkaran dengan radius ASLI dari DB
+   * (bukan hardcode). Diterapkan di mode readonly maupun editable.
+   */
+  locations?: GpsLocationPoint[];
 }
 
 function MapClickHandler({
@@ -48,6 +62,7 @@ export function LeafletMap({
   onMapClick,
   height = "280px",
   readonly = false,
+  locations,
 }: LeafletMapProps) {
   const [clickedPosition, setClickedPosition] = React.useState<[number, number] | null>(null);
   const [mapComponents, setMapComponents] = React.useState<any>(null);
@@ -115,6 +130,23 @@ export function LeafletMap({
           onMapClick={onMapClick}
           setClickedPosition={setClickedPosition}
         />
+        {/* Mode A: setiap lokasi GPS aktif ditampilkan dengan radius ASLI dari DB.
+            Warna emerald = kandidat lokasi valid; pengguna tidak dianggap
+            berada di salah satu lokasi hanya karena muncul di daftar. */}
+        {locations && locations.length > 0
+          ? locations.map((loc, idx) => (
+              <React.Fragment key={loc.id ?? `loc-${idx}`}>
+                <Circle
+                  center={[loc.latitude, loc.longitude]}
+                  radius={loc.radius}
+                  color="#059669"
+                  fillColor="#059669"
+                  fillOpacity={0.08}
+                />
+                <Marker position={[loc.latitude, loc.longitude]} />
+              </React.Fragment>
+            ))
+          : null}
         <Marker position={markerPosition} draggable={!readonly} />
         {!readonly && (
           <Circle

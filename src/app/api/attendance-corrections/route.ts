@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAttendanceCorrections, createAttendanceCorrection, createAdminAttendanceCorrection } from '@/services/attendance-correction.service';
 import { createAttendanceCorrectionSchema, createAdminAttendanceCorrectionSchema, attendanceCorrectionSearchParamsSchema } from '@/validations/attendance.validation';
-import { authenticate } from '@/lib/auth-middleware';
+import { authenticate, renderAuthError } from '@/lib/auth-middleware';
 
 // GET /api/attendance-corrections - Get all corrections (admin only)
 export async function GET(request: NextRequest) {
@@ -9,7 +9,7 @@ export async function GET(request: NextRequest) {
     // Authenticate user
     const authResult = await authenticate(request, ['admin']);
     if (!authResult.isAuthenticated) {
-      return NextResponse.json({ error: authResult.error || 'Tidak terautentikasi' }, { status: 401 });
+      return renderAuthError(authResult);
     }
 
     // Parse query params
@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
     // Authenticate user - allow both admin and karyawan
     const authResult = await authenticate(request, ['admin', 'karyawan']);
     if (!authResult.isAuthenticated) {
-      return NextResponse.json({ error: authResult.error || 'Tidak terautentikasi' }, { status: 401 });
+      return renderAuthError(authResult);
     }
 
     const user = authResult.user;

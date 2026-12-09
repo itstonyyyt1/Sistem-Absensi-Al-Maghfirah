@@ -47,6 +47,7 @@ interface AttendanceRecord {
   gps_locations?: {
     id: string;
     nama: string;
+    radius?: number;
   } | null;
 }
 
@@ -279,8 +280,46 @@ export function DashboardKaryawan({
   const isLemburCheckout = hasLemburCheckedOut && !hasCheckedOut;
   const attendanceStatus = checkInRecord?.status || "hadir";
 
-  const locationName = checkInRecord?.gps_locations?.nama || activeLocations.data[0]?.nama || "Kantor Pusat";
-  const locationRadius = activeLocations.data[0]?.radius ?? 100;
+  // Mode A: informasi lokasi absensi harus jujur.
+  // - Jika rekam absensi hari ini menyimpan lokasi, tampilkan lokasi itu.
+  // - Jika belum ada rekam, JANGAN menampilkan salah satu lokasi aktif
+  //   seolah-olah itu lokasi pengguna; tampilkan daftar lokasi aktif.
+  const activeCount = activeLocations.data.length;
+  const activeLocationNames = activeLocations.data
+    .map((l) => l.nama)
+    .filter((n: any): n is string => !!n);
+
+  // Kartu absen (hanya saat sudah ada rekam absensi): gunakan lokasi yang
+  // benar-benar tersimpan pada rekam, bukan tebakan dari daftar lokasi aktif.
+  const recordLocationLabel =
+    checkInRecord?.gps_locations?.nama || "Lokasi tidak tercatat";
+
+  // Panel "Informasi Hari Ini"
+  let locationName: string;
+  let locationRadius: string;
+  if (checkInRecord?.gps_locations?.nama) {
+    locationName = checkInRecord.gps_locations.nama;
+    locationRadius =
+      typeof checkInRecord.gps_locations.radius === "number"
+        ? `${checkInRecord.gps_locations.radius} meter`
+        : "—";
+  } else if (activeLocations.isLoading) {
+    locationName = "Memuat lokasi aktif...";
+    locationRadius = "—";
+  } else if (checkInRecord && !checkInRecord.gps_locations) {
+    // Record exists but GPS location is null/broken — display honest info
+    locationName = "Lokasi tidak tercatat";
+    locationRadius = "—";
+  } else if (activeCount === 0) {
+    locationName = "Belum ada lokasi aktif";
+    locationRadius = "—";
+  } else {
+    locationName =
+      activeCount === 1
+        ? activeLocationNames.join(", ")
+        : activeLocationNames.join(", ");
+    locationRadius = "100 Meter";
+  }
 
   return (
     <div className="space-y-6">
@@ -403,7 +442,7 @@ export function DashboardKaryawan({
                   <p className="mt-1 text-xs font-medium text-emerald-700">
                     {attendanceStatus === "terlambat"
                       ? "Terlambat"
-                      : "Tepat waktu"} &middot; {locationName}
+                      : "Tepat waktu"} &middot; {recordLocationLabel}
                   </p>
                 </div>
               ) : (
@@ -437,7 +476,7 @@ export function DashboardKaryawan({
                       <span className="text-sm font-bold text-emerald-600"> WIB</span>
                     </p>
                     <p className="mt-1 text-xs font-medium text-emerald-700">
-                      {isLemburCheckout ? "Lembur" : "Tepat waktu"} &middot; {locationName}
+                      {isLemburCheckout ? "Lembur" : "Tepat waktu"} &middot; {recordLocationLabel}
                     </p>
                   </div>
                 ) : (
@@ -486,7 +525,7 @@ export function DashboardKaryawan({
                   <span className="text-sm font-bold text-violet-600"> WIB</span>
                 </p>
                 <p className="mt-1 text-xs font-medium text-violet-700">
-                  Lembur &middot; {locationName}
+                  Lembur &middot; {recordLocationLabel}
                 </p>
                 {checkInRecord?.jamMasukLembur && (
                   <p className="mt-1 text-xs text-violet-600">
@@ -618,7 +657,7 @@ export function DashboardKaryawan({
                 />
               )}
             <InfoRow label="Lokasi Absensi" value={locationName} icon={MapPin} />
-            <InfoRow label="Radius Lokasi" value={`${locationRadius} meter`} icon={Navigation} />
+            <InfoRow label="Radius Lokasi" value={locationRadius} icon={Navigation} />
             <InfoRow
               label="Status Hari"
               value={hasCheckedIn ? "Hari Kerja" : "Hari Kerja"}

@@ -3,7 +3,7 @@
 ## Situasi Saat Ini
 
 ✅ Modul autentikasi sudah diimplementasikan dengan benar
-✅ Database connection berfungsi (test endpoint `/api/test` mengembalikan data)
+✅ Database connection berfungsi (test endpoint `/api/test` pernah mengembalikan data; endpoint tersebut kini dihapus karena tidak dibutuhkan)
 ❌ **Tidak ada user di database** - inilah penyebab utama error login
 ❌ Path alias (`@/lib`) tidak bekerja untuk script Node.js langsung (hanya untuk Next.js runtime)
 

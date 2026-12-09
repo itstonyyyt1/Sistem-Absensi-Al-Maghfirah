@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ChevronDown, LogOut, X, Menu } from "lucide-react";
+import { ChevronDown, X, Menu } from "lucide-react";
 import { MosqueLogo, MosqueIllustration } from "./MosqueIllustration";
 import {
   KARYAWAN_NAV,
@@ -17,7 +17,6 @@ interface SidebarProps {
   role: Role;
   activeScreen: ScreenId;
   onNavigate: (screen: ScreenId) => void;
-  onLogout: () => void;
   mobileOpen: boolean;
   setMobileOpen: (open: boolean) => void;
 }
@@ -26,7 +25,6 @@ export function Sidebar({
   role,
   activeScreen,
   onNavigate,
-  onLogout,
   mobileOpen,
   setMobileOpen,
 }: SidebarProps) {
@@ -42,13 +40,19 @@ export function Sidebar({
     return map;
   });
 
-  // Auto-expand active group whenever activeScreen changes
+  // Auto-expand active group and collapse all others whenever activeScreen changes.
+  // Membuka hanya grup yang berisi halaman aktif, menutup grup lain secara otomatis
+  // agar navigasi pengguna lebih bersih dan konsisten (untuk admin dan karyawan).
   React.useEffect(() => {
     setExpandedGroups((prev) => {
-      const next = { ...prev };
+      const next: Record<string, boolean> = {};
       for (const item of nav) {
-        if (isNavGroup(item) && item.children.some((c) => c.id === activeScreen)) {
-          next[item.id] = true;
+        if (isNavGroup(item)) {
+          if (item.children.some((c) => c.id === activeScreen)) {
+            next[item.id] = true;
+          }
+          // Grup lain yang tidak berisi activeScreen tidak ditambahkan ke next,
+          // sehingga tetap tertutup (undefined = false di UI).
         }
       }
       return next;
@@ -202,18 +206,11 @@ export function Sidebar({
           </ul>
         </nav>
 
-        {/* Illustration + Logout */}
+        {/* Illustration */}
         <div className="px-3 pb-4">
           <div className="relative mb-3 overflow-hidden rounded-2xl border border-emerald-100 bg-gradient-to-br from-emerald-50 via-sky-50 to-blue-50 p-2">
             <MosqueIllustration className="h-24 w-full" />
           </div>
-          <button
-            onClick={onLogout}
-            className="flex w-full items-center justify-center gap-2 rounded-xl border border-blue-200 bg-white px-4 py-2.5 text-sm font-semibold text-blue-700 transition-colors hover:bg-blue-50"
-          >
-            <LogOut className="h-4 w-4" />
-            Logout
-          </button>
         </div>
       </aside>
     </>

@@ -210,7 +210,7 @@ export async function validateEmployeePosition(
   isValid: boolean;
   distance: number;
   radius: number;
-  location: { nama: string; latitude: number; longitude: number };
+  location: { id: string; nama: string; latitude: number; longitude: number };
   accuracy?: number;
 }> {
   const db = getDb();
@@ -245,6 +245,7 @@ export async function validateEmployeePosition(
     distance,
     radius: location.radius,
     location: {
+      id: location.id,
       nama: location.nama,
       latitude: location.latitude,
       longitude: location.longitude,
@@ -254,8 +255,13 @@ export async function validateEmployeePosition(
 
 /**
  * Validate position against any active GPS location
- * Validates employee position against all active locations
- * Returns the first valid location match (or null if not within any radius)
+ * Validates employee position against ALL active locations:
+ * - accepted when inside at least one official radius (no tolerance beyond
+ *   the stored radii); when several locations match, the nearest one is
+ *   returned deterministically (ties broken by location id)
+ * - rejected (isValid: false) when outside every radius; the nearest
+ *   location is then returned purely as a diagnostic
+ * Returns null when no active location exists.
  */
 export async function validatePositionAgainstAnyLocation(
   input: ValidatePositionInput & { accuracy?: number }
@@ -278,8 +284,11 @@ export async function validatePositionAgainstAnyLocation(
     return null;
   }
 
-  // Check all active locations and return the first valid match
-  // This allows employees to check in at any valid GPS location
+  // Check ALL active locations and collect every location whose radius
+  // contains the position. When more than one location matches, return the
+  // NEAREST one (deterministic tie-break by location id) so the outcome
+  // never depends on database row order.
+  let best: { location: (typeof activeLocations)[number]; distance: number } | null = null;
   for (const location of activeLocations) {
     const distance = calculateDistance(
       input.latitude,
@@ -289,23 +298,34 @@ export async function validatePositionAgainstAnyLocation(
     );
 
     if (distance <= location.radius) {
-      return {
-        isValid: true,
-        distance,
-        radius: location.radius,
-        location: {
-          id: location.id,
-          nama: location.nama,
-          latitude: location.latitude,
-          longitude: location.longitude,
-        },
-        accuracy: input.accuracy,
-      };
+      if (
+        !best ||
+        distance < best.distance ||
+        (distance === best.distance && location.id < best.location.id)
+      ) {
+        best = { location, distance };
+      }
     }
+  }
+
+  if (best) {
+    return {
+      isValid: true,
+      distance: best.distance,
+      radius: best.location.radius,
+      location: {
+        id: best.location.id,
+        nama: best.location.nama,
+        latitude: best.location.latitude,
+        longitude: best.location.longitude,
+      },
+      accuracy: input.accuracy,
+    };
   }
 
   // No valid location found within radius
   // Return the nearest location with isValid: false for display purposes
+  // (diagnostic only — a position outside every radius is NEVER valid)
   let nearest: { id: string; nama: string; latitude: number; longitude: number; radius: number; distance: number } | null = null;
 
   for (const loc of activeLocations) {
@@ -316,7 +336,11 @@ export async function validatePositionAgainstAnyLocation(
       loc.longitude
     );
 
-    if (!nearest || distance < nearest.distance) {
+    if (
+      !nearest ||
+      distance < nearest.distance ||
+      (distance === nearest.distance && loc.id < nearest.id)
+    ) {
       nearest = {
         id: loc.id,
         nama: loc.nama,
@@ -402,7 +426,11 @@ export async function findNearestLocation(
       loc.longitude
     );
 
-    if (!nearest || distance < nearest.distance) {
+    if (
+      !nearest ||
+      distance < nearest.distance ||
+      (distance === nearest.distance && loc.id < nearest.id)
+    ) {
       nearest = {
         id: loc.id,
         nama: loc.nama,

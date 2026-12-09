@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authenticate } from '@/lib/auth-middleware';
+import { authenticate, renderAuthError } from '@/lib/auth-middleware';
 
 /**
  * GET /api/me
@@ -9,10 +9,7 @@ export async function GET(request: NextRequest) {
   const authResult = await authenticate(request, ['admin', 'karyawan']);
 
   if (!authResult.isAuthenticated) {
-    return NextResponse.json(
-      { error: authResult.error || 'Tidak terautentikasi' },
-      { status: 401 }
-    );
+    return renderAuthError(authResult);
   }
 
   return NextResponse.json({
