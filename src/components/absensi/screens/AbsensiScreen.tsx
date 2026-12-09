@@ -123,6 +123,17 @@ const JENIS_META: Record<
   },
 };
 
+// Satu jenis absensi = satu waktu yang ditampilkan di bagian Informasi Absensi
+const JENIS_WAKTU: Record<
+  AbsensiJenis,
+  { label: string; field: "jamMasuk" | "jamPulang" | "jamMasukLembur" | "jamPulangLembur" }
+> = {
+  masuk: { label: "Waktu Masuk", field: "jamMasuk" },
+  pulang: { label: "Waktu Pulang", field: "jamPulang" },
+  "masuk-lembur": { label: "Waktu Masuk Lembur", field: "jamMasukLembur" },
+  "pulang-lembur": { label: "Waktu Pulang Lembur", field: "jamPulangLembur" },
+};
+
 // Tipe untuk quiz dari API (tanpa kunci/pembahasan untuk ditampilkan ke user)
 interface QuizData {
   id: string;
@@ -140,6 +151,8 @@ interface AttendanceRecord {
   tanggal: string;
   jamMasuk: string;
   jamPulang: string;
+  jamMasukLembur?: string;
+  jamPulangLembur?: string;
   status: string;
   latMasuk?: number;
   longMasuk?: number;
@@ -386,6 +399,11 @@ export function AbsensiScreen({ jenis }: AbsensiScreenProps) {
   const hasCheckedIn = !!todayAttendance.data?.jamMasuk;
   const hasCheckedOut = !!todayAttendance.data?.jamPulang;
   const checkInRecord = todayAttendance.data;
+
+  // Satu baris waktu sesuai jenis absensi aktif (nilai dari data server,
+  // bukan waktu client); baris ini hanya tampil jika datanya tersedia
+  const waktuJenis = JENIS_WAKTU[jenis];
+  const waktuAktif = todayAttendance.data?.[waktuJenis.field];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -905,6 +923,18 @@ export function AbsensiScreen({ jenis }: AbsensiScreenProps) {
                 value={formatDateTime()}
                 icon={CalendarCheck}
               />
+              <div className="border-t border-slate-200" />
+              {waktuAktif && (
+                <InfoRow
+                  label={waktuJenis.label}
+                  value={
+                    <span className="font-extrabold text-emerald-700">
+                      {formatTime(waktuAktif)} WIB
+                    </span>
+                  }
+                  icon={Clock}
+                />
+              )}
               <div className="border-t border-slate-200" />
               <InfoRow
                 label="Waktu Sekarang"
