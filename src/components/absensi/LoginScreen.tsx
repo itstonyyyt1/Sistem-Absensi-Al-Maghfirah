@@ -128,7 +128,7 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
 
               <div className="relative z-10 flex w-full max-w-lg items-end justify-center pb-3">
                 <img
-                  src="/mosque-photo.png"
+                  src="/mosque-photo.webp"
                   alt="Ilustrasi Masjid Yayasan Al-Maghfirah"
                   className="max-h-60 w-full object-contain drop-shadow-md sm:max-h-64"
                   draggable={false}

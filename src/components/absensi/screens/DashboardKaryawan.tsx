@@ -547,7 +547,7 @@ export function DashboardKaryawan({
                   Lakukan Absensi Masuk
                 </PrimaryButton>
               )}
-              {hasCheckedIn && !hasCheckedOut && !checkInRecord?.jamMasukLembur && (
+              {hasCheckedIn && !hasCheckedOut && !checkInRecord?.jamPulangLembur && (
                 <PrimaryButton
                   icon={Navigation}
                   onClick={() => onNavigate("absensi-pulang")}
@@ -555,13 +555,18 @@ export function DashboardKaryawan({
                   Lakukan Absensi Pulang
                 </PrimaryButton>
               )}
-              {checkInRecord?.jamMasukLembur && !hasLemburCheckedOut && (
-                <PrimaryButton
-                  icon={Navigation}
-                  onClick={() => onNavigate("absensi-pulang-lembur")}
-                >
-                  Lakukan Absensi Pulang Lembur
-                </PrimaryButton>
+              {hasLemburCheckedOut && (
+                <div className="flex items-center gap-2 rounded-xl border-2 border-violet-200 bg-violet-50 p-3">
+                  <CheckCircle2 className="h-5 w-5 shrink-0 text-violet-600" />
+                  <div>
+                    <p className="text-sm font-bold text-violet-800">
+                      Sudah Absen Pulang Lembur
+                    </p>
+                    <p className="text-xs font-medium text-violet-600">
+                      Absensi pulang lembur tercatat pada {lemburCheckOutTime} WIB
+                    </p>
+                  </div>
+                </div>
               )}
               {anyCheckedOut && (
                 <div className="rounded-2xl border-2 border-emerald-500 bg-emerald-50 p-4">
@@ -588,28 +593,12 @@ export function DashboardKaryawan({
                   <LogIn className="h-3.5 w-3.5" /> Absen Masuk
                 </button>
               )}
-              {hasCheckedIn && !checkInRecord?.jamPulang && !checkInRecord?.jamMasukLembur && (
+              {hasCheckedIn && !checkInRecord?.jamPulang && !checkInRecord?.jamPulangLembur && (
                 <button
                   onClick={() => onNavigate("absensi-pulang")}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-50"
                 >
                   <LogOut className="h-3.5 w-3.5" /> Absen Pulang
-                </button>
-              )}
-              {hasCheckedIn && !checkInRecord?.jamMasukLembur && (
-                <button
-                  onClick={() => onNavigate("absensi-masuk-lembur")}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-violet-200 bg-white px-3 py-1.5 text-xs font-bold text-violet-700 hover:bg-violet-50"
-                >
-                  <Briefcase className="h-3.5 w-3.5" /> Absen Masuk Lembur
-                </button>
-              )}
-              {checkInRecord?.jamMasukLembur && !hasLemburCheckedOut && (
-                <button
-                  onClick={() => onNavigate("absensi-pulang-lembur")}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-violet-200 bg-white px-3 py-1.5 text-xs font-bold text-violet-700 hover:bg-violet-50"
-                >
-                  <Briefcase className="h-3.5 w-3.5" /> Absen Pulang Lembur
                 </button>
               )}
               {hasLemburCheckedOut && (

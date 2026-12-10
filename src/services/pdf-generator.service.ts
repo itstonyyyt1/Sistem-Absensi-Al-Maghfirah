@@ -1,4 +1,5 @@
 import type { LaporanRow, DetailLaporanRow } from '@/components/absensi/shared/data';
+import { formatTimeInJakarta } from '@/lib/utils';
 
 let pdfMakeInstance: any;
 
@@ -31,8 +32,17 @@ async function loadPdfMake() {
  * Format status cell for PDF detail report.
  * Maps status slug to human-readable Indonesian label, and only appends
  * keterangan when it adds information beyond the base status (e.g. holiday name).
+ *
+ * Combined labels (per business rule "Wajib Memiliki Absensi Reguler"):
+ * a day whose base status is hadir/terlambat AND whose jamPulangLembur is set
+ * renders as "Hadir, Lembur" / "Terlambat, Lembur". Historical rows whose
+ * base status is the legacy 'lembur' slug render as "Lembur".
  */
-function formatStatusCell(status: string, keterangan: string): string {
+export function formatStatusCell(
+  status: string,
+  keterangan: string,
+  jamPulangLembur?: string | null
+): string {
   const statusMap: Record<string, string> = {
     hadir: 'Hadir',
     terlambat: 'Terlambat',
@@ -42,9 +52,23 @@ function formatStatusCell(status: string, keterangan: string): string {
     'tidak-hadir': 'Tidak Hadir',
     libur: 'Libur',
     'libur-rutin': 'Libur Rutin',
+    lembur: 'Lembur',
   };
 
   const baseLabel = statusMap[status] || status;
+
+  // Combined label when overtime was performed on a regular attendance day
+  // (base status hadir/terlambat): renders "Hadir, Lembur" /
+  // "Terlambat, Lembur". A keterangan that merely repeats the base label
+  // adds nothing, so it is dropped in favour of the combined label.
+  if (jamPulangLembur && (status === 'hadir' || status === 'terlambat')) {
+    const combined = `${baseLabel}, Lembur`;
+    const k = (keterangan ?? '').trim();
+    if (!k || k === combined || k.toLowerCase() === baseLabel.toLowerCase()) {
+      return combined;
+    }
+    return `${combined} (${k})`;
+  }
 
   // If keterangan is present and is NOT just a repeat of the base label,
   // append it in parentheses to add useful info (e.g. "Libur (Nama Hari Libur)")
@@ -217,6 +241,11 @@ export async function generateLaporanRekapPdf(
 /**
  * Generate PDF for Detail Laporan Perkaryawan
  */
+export function formatPdfTimeCell(value: string | null | undefined): string {
+  if (!value) return '-';
+  return formatTimeInJakarta(value) || '-';
+}
+
 export async function generateDetailLaporanPdf(
   data: DetailLaporanRow[],
   options: {
@@ -287,7 +316,7 @@ export async function generateDetailLaporanPdf(
       {
         table: {
           headerRows: 1,
-          widths: ['4%', '15%', '10%', '10%', '10%', '10%', '10%', '31%'],
+          widths: ['4%', '15%', '10%', '10%', '10%', '10%', '41%'],
           body: [
             // Header row
             [
@@ -296,7 +325,6 @@ export async function generateDetailLaporanPdf(
               { text: 'Hari', style: 'tableHeader' },
               { text: 'Masuk', style: 'tableHeader' },
               { text: 'Pulang', style: 'tableHeader' },
-              { text: 'M.Lbr', style: 'tableHeader' },
               { text: 'P.Lbr', style: 'tableHeader' },
               { text: 'Status / Keterangan', style: 'tableHeader' }
             ],
@@ -305,11 +333,10 @@ export async function generateDetailLaporanPdf(
               { text: (index + 1).toString(), alignment: 'center' },
               { text: row.tanggal },
               { text: row.hari },
-              { text: row.jamMasuk || '-', alignment: 'center' },
-              { text: row.jamPulang || '-', alignment: 'center' },
-              { text: row.jamMasukLembur || '-', alignment: 'center' },
-              { text: row.jamPulangLembur || '-', alignment: 'center' },
-              { text: formatStatusCell(row.status, row.keterangan), style: 'tdStatus' }
+              { text: formatPdfTimeCell(row.jamMasuk), alignment: 'center' },
+              { text: formatPdfTimeCell(row.jamPulang), alignment: 'center' },
+              { text: formatPdfTimeCell(row.jamPulangLembur), alignment: 'center' },
+              { text: formatStatusCell(row.status, row.keterangan, row.jamPulangLembur), style: 'tdStatus' }
             ]),
           ]
         },

@@ -133,8 +133,8 @@ export async function getUserById(id: string, sessionId: string) {
   const db = getDb();
 
   // The session ID is mandatory: a valid, unexpired session must exist
-  // before the user is resolved. getSessionInfo is check-only — it never
-  // extends the idle timeout (only genuine user activity may do that).
+  // before the user is resolved. getSessionInfo is check-only — it validates
+  // against the absolute timeout only.
   const session = await getSessionInfo(sessionId);
   if (!session || session.userId !== id) {
     return null;

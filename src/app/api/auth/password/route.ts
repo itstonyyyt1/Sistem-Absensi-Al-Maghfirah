@@ -15,8 +15,8 @@ function getZodErrorMessage(error: z.ZodError): string {
 export async function PUT(request: NextRequest) {
   try {
     // Mandatory session gate: a valid, unexpired server-side session is
-    // required before the password may be changed (check-only, never
-    // extends the idle timeout).
+    // required before the password may be changed (check-only, validates
+    // against absolute timeout).
     const auth = await authenticate(request);
     if (!auth.isAuthenticated || !auth.user) {
       return renderAuthError(auth);

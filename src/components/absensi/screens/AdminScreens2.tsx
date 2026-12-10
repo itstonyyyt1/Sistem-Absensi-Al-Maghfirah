@@ -163,7 +163,8 @@ export function DataKaryawanList({ onNavigate }: { onNavigate?: (s: ScreenId, ex
       });
       
       if (!response.ok) {
-        throw new Error('Gagal menghapus karyawan');
+        const errorData = await response.json().catch(() => null);
+        throw new Error(errorData?.error || 'Gagal menghapus karyawan');
       }
       
       // Refresh data
@@ -635,12 +636,9 @@ export function DataKaryawanForm({ mode, employeeId, onNavigate }: { mode: "tamb
         throw new Error(errorMessage);
       }
 
-      // Setelah menambah karyawan baru, langsung alihkan ke halaman Lihat Data Karyawan
-      if (!isEdit) {
-        onNavigate?.("data-karyawan");
-        return;
-      }
-
+      // Tampilkan modal sukses setelah data tersimpan.
+      // Pada mode "tambah", pengalihan ke halaman Lihat Data Karyawan
+      // terjadi saat modal ditutup.
       setShowSuccess(true);
     } catch (err: any) {
       setError(err.message);
@@ -652,14 +650,21 @@ export function DataKaryawanForm({ mode, employeeId, onNavigate }: { mode: "tamb
 
   const getGenderValue = (g: string) => GENDER_VALUES[g] || g;
 
+  // Tutup modal sukses. Pada mode "tambah", admin dialihkan ke halaman
+  // Lihat Data Karyawan setelah menekan OK (atau menutup modal lewat
+  // tombol X / klik background).
+  const handleSuccessClose = () => {
+    setShowSuccess(false);
+    if (!isEdit) {
+      onNavigate?.("data-karyawan");
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Success Modal */}
       {showSuccess && (
-        <Modal onClose={() => {
-          setShowSuccess(false);
-          // Refresh would be handled by parent component
-        }}>
+        <Modal onClose={handleSuccessClose}>
           <div className="text-center">
             <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100">
               <CheckCircle2 className="h-9 w-9 text-emerald-600" />
@@ -673,10 +678,10 @@ export function DataKaryawanForm({ mode, employeeId, onNavigate }: { mode: "tamb
                 : "Password default: NIP karyawan. Disarankan mengganti password setelah login pertama."}
             </p>
             <button
-              onClick={() => setShowSuccess(false)}
+              onClick={handleSuccessClose}
               className="mt-5 w-full rounded-xl bg-gradient-to-r from-emerald-600 to-green-600 px-4 py-2.5 text-sm font-bold text-white shadow-glow"
             >
-              Selesai
+              {isEdit ? "Selesai" : "OK"}
             </button>
           </div>
         </Modal>
@@ -1298,12 +1303,10 @@ export function TambahPertanyaanKuis({ mode = "create", quizId, onNavigate }: Ta
         throw new Error(errorData.error || 'Gagal menyimpan kuis');
       }
 
+      // Tampilkan modal sukses setelah kuis tersimpan.
+      // Pengalihan ke halaman Lihat Pertanyaan terjadi saat admin
+      // menekan tombol Selesai (atau menutup modal).
       setShowSuccess(true);
-
-      // Navigate back after success
-      setTimeout(() => {
-        onNavigate?.("manajemen-kuis");
-      }, 1500);
     } catch (err: any) {
       setError(err.message || 'Gagal menyimpan kuis');
       setShowError(true);
@@ -1817,8 +1820,8 @@ export function TambahJabatan() {
         throw new Error(data.error || 'Gagal menambahkan jabatan');
       }
 
-      const newJabatan = await response.json() as Jabatan;
-      setJabatans([...jabatans, newJabatan]);
+      const result = await response.json() as { data: Jabatan };
+      setJabatans([...jabatans, result.data]);
       setKode('');
       setNama('');
       setShowSuccess(true);

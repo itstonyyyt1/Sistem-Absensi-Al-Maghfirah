@@ -50,7 +50,6 @@ export function generateSecureToken(): string {
 }
 
 // Session configuration
-export const IDLE_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes
 export const ABSOLUTE_TIMEOUT_MS = 8 * 60 * 60 * 1000; // 8 hours
 
 // Single-device takeover threshold: a new login is rejected only when the
@@ -144,7 +143,7 @@ export async function takeoverSession(
           userAgent,
           ipAddress,
           lastActivity: now,
-          expiresAt: new Date(now.getTime() + IDLE_TIMEOUT_MS),
+          expiresAt: new Date(now.getTime() + ABSOLUTE_TIMEOUT_MS),
           absoluteExpiresAt: new Date(now.getTime() + ABSOLUTE_TIMEOUT_MS),
         },
       });
@@ -184,7 +183,7 @@ export async function getSessionInfo(sessionId: string): Promise<SessionInfo | n
     return null;
   }
 
-  if (now > session.expiresAt || now > session.absoluteExpiresAt) {
+  if (now > session.absoluteExpiresAt) {
     await db.sessions.update({
       where: { id: sessionId },
       data: { isActive: false },
@@ -199,64 +198,6 @@ export async function getSessionInfo(sessionId: string): Promise<SessionInfo | n
     expiresAt: session.expiresAt,
     absoluteExpiresAt: session.absoluteExpiresAt,
     isActive: session.isActive,
-    user: {
-      id: session.user.id,
-      name: session.user.name,
-      email: session.user.email,
-      // Prisma types role as plain string; the app only ever uses these two values
-      role: session.user.role as 'admin' | 'karyawan',
-      isActive: session.user.isActive,
-    },
-  };
-}
-
-/**
- * The ONLY mechanism that updates `lastActivity` / extends the idle timeout.
- * Driven exclusively by POST /api/auth/activity on genuine user interaction.
- *
- * Updates `lastActivity` and `expiresAt` only — it NEVER extends
- * `absoluteExpiresAt`, so the 8-hour absolute limit still applies from the
- * original session start. Returns null if the session is missing, inactive,
- * or already past its idle/absolute timeout.
- */
-export async function extendIdleTimeout(
-  sessionId: string
-): Promise<SessionInfo | null> {
-  const db = getDb();
-  const now = new Date();
-
-  const session = await db.sessions.findUnique({
-    where: { id: sessionId },
-    include: { user: true },
-  });
-
-  if (!session || !session.isActive) {
-    return null;
-  }
-
-  if (now > session.expiresAt || now > session.absoluteExpiresAt) {
-    await db.sessions.update({
-      where: { id: sessionId },
-      data: { isActive: false },
-    });
-    return null;
-  }
-
-  await db.sessions.update({
-    where: { id: sessionId },
-    data: {
-      lastActivity: now,
-      expiresAt: new Date(now.getTime() + IDLE_TIMEOUT_MS),
-    },
-  });
-
-  return {
-    id: session.id,
-    userId: session.userId,
-    lastActivity: now,
-    expiresAt: new Date(now.getTime() + IDLE_TIMEOUT_MS),
-    absoluteExpiresAt: session.absoluteExpiresAt,
-    isActive: true,
     user: {
       id: session.user.id,
       name: session.user.name,

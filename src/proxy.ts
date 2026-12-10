@@ -26,9 +26,8 @@ function isPublicPath(pathname: string): boolean {
  * - Runs on page routes only (the matcher excludes all /api/* and static
  *   assets). API routes self-enforce their session at the route level and
  *   answer with 401 JSON.
- * - Session validation is CHECK-ONLY (getSessionInfo): it never extends the
- *   idle timeout. Only genuine user interaction (POST /api/auth/activity)
- *   may do that.
+ * - Session validation is CHECK-ONLY (getSessionInfo): it validates against
+ *   the absolute session timeout only.
  * - On any session failure the stale cookie is cleared and the user is
  *   redirected to the login page.
  */
@@ -103,9 +102,20 @@ export async function proxy(request: NextRequest) {
   return NextResponse.next();
 }
 
-// The proxy runs on page routes only: all /api/* endpoints are excluded so
-// they can answer with 401 JSON at the route level. Static assets are
-// excluded to avoid needless work.
+// The proxy must run on page routes only. In Next.js 16 the proxy is
+// otherwise invoked for EVERY request, including files served straight from
+// public/ (images, fonts, robots.txt, ...). The session check above
+// redirects any unauthenticated request to /login, so without these
+// exclusions the public static files would be blocked from loading.
+//
+// Every exclusion is either a start-anchored prefix (api, _next/...,
+// favicon.ico) or requires a file extension (".<ext>$"). An extensionless
+// page/API route such as /dashboard, /admin, /karyawan or /api/auth/me can
+// therefore NEVER be excluded and always still passes through the session
+// check. Only real static assets are skipped; no page- or API-level
+// protection is weakened.
 export const config = {
-  matcher: ['/((?!api|_next/static|_next/image|favicon.ico).*)'],
+  matcher: [
+    '/((?!api|_next/static|_next/image|favicon\\.ico|.*\\.(?:png|jpe?g|gif|webp|avif|svg|ico|css|js|mjs|map|txt|xml|json|woff2?|ttf|otf|eot)$).*)',
+  ],
 };

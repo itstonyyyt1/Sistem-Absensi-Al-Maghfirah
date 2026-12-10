@@ -80,13 +80,6 @@ function isTimeAfterOrEqualInJakarta(hour: number, minute: number): boolean {
   return currentMinutes >= targetMinutes;
 }
 
-function isTimeInRangeInJakarta(startHour: number, startMinute: number, endHour: number, endMinute: number): boolean {
-  const currentMinutes = getCurrentMinutesInJakarta();
-  const startMinutes = startHour * 60 + startMinute;
-  const endMinutes = endHour * 60 + endMinute;
-  return currentMinutes >= startMinutes && currentMinutes <= endMinutes;
-}
-
 // Mapping kode jabatan ke nama lengkap
 function getJabatanLabel(jabatan: string): string {
   const labels: Record<string, string> = {
@@ -99,7 +92,7 @@ function getJabatanLabel(jabatan: string): string {
   return labels[jabatan] || jabatan;
 }
 
-type AbsensiJenis = "masuk" | "pulang" | "masuk-lembur" | "pulang-lembur";
+type AbsensiJenis = "masuk" | "pulang" | "pulang-lembur";
 
 interface AbsensiScreenProps {
   jenis: AbsensiJenis;
@@ -111,11 +104,6 @@ const JENIS_META: Record<
 > = {
   masuk: { label: "Masuk", ctaLabel: "Kirim Absensi Masuk", showQuiz: false },
   pulang: { label: "Pulang", ctaLabel: "Kirim Absensi Pulang", showQuiz: true },
-  "masuk-lembur": {
-    label: "Masuk Lembur",
-    ctaLabel: "Kirim Absensi Masuk Lembur",
-    showQuiz: false,
-  },
   "pulang-lembur": {
     label: "Pulang Lembur",
     ctaLabel: "Kirim Absensi Pulang Lembur",
@@ -130,7 +118,6 @@ const JENIS_WAKTU: Record<
 > = {
   masuk: { label: "Waktu Masuk", field: "jamMasuk" },
   pulang: { label: "Waktu Pulang", field: "jamPulang" },
-  "masuk-lembur": { label: "Waktu Masuk Lembur", field: "jamMasukLembur" },
   "pulang-lembur": { label: "Waktu Pulang Lembur", field: "jamPulangLembur" },
 };
 
@@ -383,7 +370,7 @@ export function AbsensiScreen({ jenis }: AbsensiScreenProps) {
   };
 
   // Mode A: deskripsi konsisten untuk semua aliran absensi (masuk, pulang,
-  // masuk lembur, pulang lembur) ketika posisi berada di luar SEMUA radius
+  // pulang lembur) ketika posisi berada di luar SEMUA radius
   // resmi. Nilai radius/distance diambil dari server (radius asli DB), tidak
   // pernah dihardcode; jika validasi gagal total (radius 0), bagian jarak
   // dan radius dilewati agar tidak menampilkan angka fiktif.
@@ -408,74 +395,24 @@ export function AbsensiScreen({ jenis }: AbsensiScreenProps) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     
-    // Handle lembur flows
-    if (jenis === "masuk-lembur") {
-      // Check-in lembur flow
-      
-      // Time validation: only allowed 19:00-21:00 WIB
-      if (!isTimeInRangeInJakarta(19, 0, 21, 0)) {
+    if (jenis === "pulang-lembur") {
+      // Check-out lembur flow - quiz first (non-blocking)
+
+      // Time validation: allowed from 17.00 WIB; setelah 20.00 WIB tetap
+      // diterima, waktu yang dicatat maksimal 20.00 WIB (clamp di server)
+      if (!isTimeAfterOrEqualInJakarta(17, 0)) {
         const currentTime = getCurrentTimeInJakarta();
-        setTimeRestrictionTitle("Absen Masuk Lembur Tidak Dapat Dilakukan");
-        setTimeRestrictionMessage(`Absen masuk lembur hanya dapat dilakukan \nmulai pukul 19.00 WIB sampai 21.00 WIB. Waktu saat ini: ${currentTime} WIB.`);
+        setTimeRestrictionTitle("Absen Pulang Lembur Tidak Dapat Dilakukan");
+        setTimeRestrictionMessage(`Absen pulang lembur hanya dapat dilakukan \n mulai pukul 17.00 WIB. Waktu saat ini: ${currentTime} WIB.`);
         setShowTimeRestrictionModal(true);
-        return;
-      }
-      
-      if (currentLocation && gpsValidation && !gpsValidation.isValid) {
-        toast({
-          title: "Lokasi tidak valid",
-          description: getLokasiTidakValidDescription(gpsValidation),
-          variant: "destructive",
-        });
         return;
       }
 
-      try {
-        setIsSubmitting(true);
-        const response = await attendanceApi.checkInLembur({
-          latitude: currentLocation?.latitude || -6.8925,
-          longitude: currentLocation?.longitude || 107.6097,
-          accuracy: currentLocation?.accuracy || 10,
-        });
-        
-        setCheckInOutResult(response);
-        
-        if (response.data) {
-          setTodayAttendance(prev => ({
-            ...prev,
-            data: response.data
-          }));
-        }
-        
-        setSubmitted(true);
-        setShowResultModal(true);
-      } catch (error: any) {
-        console.error('Check-in lembur error:', error);
-        toast({
-          title: "Gagal Absensi Masuk Lembur",
-          description: error.message || 'Terjadi kesalahan saat melakukan absensi masuk lembur',
-        });
-      } finally {
-        setIsSubmitting(false);
-      }
-      return;
-    }
-    
-    if (jenis === "pulang-lembur") {
-      // Check-out lembur flow - need quiz first
-      
-      // Time validation: only allowed after 19:00 WIB
-      if (!isTimeAfterOrEqualInJakarta(19, 0)) {
-        const currentTime = getCurrentTimeInJakarta();
-        setTimeRestrictionTitle("Absen Pulang Lembur Tidak Dapat Dilakukan");
-        setTimeRestrictionMessage(`Absen pulang lembur hanya dapat dilakukan \n mulai pukul 19.00 WIB. Waktu saat ini: ${currentTime} WIB.`);
-        setShowTimeRestrictionModal(true);
-        return;
-      }
-      
       if (!quiz && !loadingQuiz) {
         try {
-          const result = await attendanceApi.getCheckOut();
+          // Info lembur tanpa prasyarat absen masuk lembur: attendance hari
+          // ini (bisa kosong pada hari baru) + kuis aktif
+          const result = await attendanceApi.getCheckOutLembur();
           if (result.data?.quiz) {
             setIsOvertimeCheckOut(true);
             setQuiz(result.data.quiz);
@@ -483,42 +420,32 @@ export function AbsensiScreen({ jenis }: AbsensiScreenProps) {
             return;
           }
           // No quiz available - proceed with check-out lembur directly
-          if (result.data?.checkInRecord) {
-            if (!result.data.checkInRecord.jamMasukLembur) {
-              toast({
-                title: "Tidak dapat absen pulang lembur",
-                description: "Anda belum melakukan absen masuk lembur",
-                variant: "destructive",
-              });
-              return;
-            }
-            
-            if (currentLocation && gpsValidation && !gpsValidation.isValid) {
-              toast({
-                title: "Lokasi tidak valid",
-                description: getLokasiTidakValidDescription(gpsValidation),
-                variant: "destructive",
-              });
-              return;
-            }
-            
-            setLoadingQuiz(true);
-            const response = await attendanceApi.checkOutLembur({
-              latitude: currentLocation?.latitude || -6.8925,
-              longitude: currentLocation?.longitude || 107.6097,
-              accuracy: currentLocation?.accuracy || 10,
+          // Validate GPS position before check-out lembur
+          if (currentLocation && gpsValidation && !gpsValidation.isValid) {
+            toast({
+              title: "Lokasi tidak valid",
+              description: getLokasiTidakValidDescription(gpsValidation),
+              variant: "destructive",
             });
-            setLoadingQuiz(false);
-            if (response.data) {
-              setTodayAttendance(prev => ({
-                ...prev,
-                data: response.data
-              }));
-            }
-            setCheckInOutResult(response);
-            setSubmitted(true);
-            setShowResultModal(true);
+            return;
           }
+
+          setLoadingQuiz(true);
+          const response = await attendanceApi.checkOutLembur({
+            latitude: currentLocation?.latitude || -6.8925,
+            longitude: currentLocation?.longitude || 107.6097,
+            accuracy: currentLocation?.accuracy || 10,
+          });
+          setLoadingQuiz(false);
+          if (response.data) {
+            setTodayAttendance(prev => ({
+              ...prev,
+              data: response.data
+            }));
+          }
+          setCheckInOutResult(response);
+          setSubmitted(true);
+          setShowResultModal(true);
           return;
         } catch (error) {
           console.error('Failed to get quiz:', error);

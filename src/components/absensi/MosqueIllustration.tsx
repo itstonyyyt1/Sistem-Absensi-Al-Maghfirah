@@ -29,7 +29,7 @@ export function MosqueLogo({ className = "" }: { className?: string }) {
 export function MosqueIllustration({ className = "" }: { className?: string }) {
   return (
     <img
-      src="/mosque-illustration.png"
+      src="/mosque-illustration.webp"
       alt="Yayasan Al-Maghfirah"
       className={className}
       style={{ objectFit: "contain" }}

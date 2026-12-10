@@ -6,7 +6,6 @@ import { getUserById } from '@/services/auth.service';
 interface SessionInfo {
   userId: string;
   sessionId?: string;
-  expiresAt?: string;
   absoluteExpiresAt?: string;
   message?: string;
 }
@@ -41,7 +40,7 @@ export async function GET(request: NextRequest) {
     }
 
     // The session ID is MANDATORY: a heartbeat / me poll without it cannot be
-    // validated against the session lifecycle (idle 30 min / absolute 8 hours).
+    // validated against the session lifecycle (absolute timeout).
     if (!payload.sessionId) {
       return NextResponse.json(
         {
@@ -89,12 +88,10 @@ export async function GET(request: NextRequest) {
     } = { user };
 
     // Include session info in response for frontend timeout handling
-    // (the 5-minute pre-logout warning timer uses expiresAt /
-    // absoluteExpiresAt from here).
+    // (uses absoluteExpiresAt only).
     responseData.sessionInfo = {
       userId: payload.id,
       sessionId: session.id,
-      expiresAt: session.expiresAt.toISOString(),
       absoluteExpiresAt: session.absoluteExpiresAt.toISOString(),
     };
 

@@ -1,8 +1,5 @@
 import { z } from 'zod';
 
-// Jabatan yang valid sesuai data master (kode di database adalah UPPERCASE)
-const JABATAN_OPTIONS = ['GA', 'TK', 'IM', 'FC', 'PD'] as const;
-
 // Jenis kelamin yang valid
 const JENIS_KELAMIN_OPTIONS = ['Laki-laki', 'Perempuan'] as const;
 
@@ -24,7 +21,10 @@ export const createEmployeeSchema = z.object({
   password: z.string()
     .min(8, 'Password minimal 8 karakter')
     .max(100, 'Password terlalu panjang'),
-  jabatan: z.enum(JABATAN_OPTIONS),
+  // Kode jabatan dinamis dari tabel master `jabatans`; keberadaan divalidasi di service
+  jabatan: z.string()
+    .min(1, 'Kode jabatan tidak boleh kosong')
+    .max(20, 'Kode jabatan terlalu panjang'),
   telepon: z.string()
     .min(1, 'No. telepon tidak boleh kosong')
     .max(20, 'No. telepon terlalu panjang')
@@ -47,7 +47,10 @@ export const updateEmployeeSchema = z.object({
     .min(1, 'Email tidak boleh kosong')
     .max(100, 'Email terlalu panjang')
     .optional(),
-  jabatan: z.enum(JABATAN_OPTIONS).optional(),
+  jabatan: z.string()
+    .min(1, 'Kode jabatan tidak boleh kosong')
+    .max(20, 'Kode jabatan terlalu panjang')
+    .optional(),
   telepon: z.string()
     .min(1, 'No. telepon tidak boleh kosong')
     .max(20, 'No. telepon terlalu panjang')
@@ -71,7 +74,7 @@ export const resetPasswordSchema = z.object({
 // Schema untuk pencarian/filter
 export const employeeSearchParamsSchema = z.object({
   search: z.string().min(1).optional(),
-  jabatan: z.enum(JABATAN_OPTIONS).optional(),
+  jabatan: z.string().min(1).max(20).optional(),
   isActive: z.boolean().optional(),
   page: z.number().min(1).default(1),
   pageSize: z.number().min(1).max(100).default(10),

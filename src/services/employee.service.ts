@@ -191,6 +191,16 @@ export async function checkEmailExists(email: string, excludeId?: string): Promi
 }
 
 /**
+ * Check if a jabatan kode exists in the master `jabatans` table.
+ * Used to validate that an employee's jabatan references a real entry.
+ */
+export async function checkJabatanExists(kode: string): Promise<boolean> {
+  const db = getDb();
+  const count = await db.jabatans.count({ where: { kode } });
+  return count > 0;
+}
+
+/**
  * Create new employee
  */
 export async function createEmployee(input: CreateEmployeeInput): Promise<Employee> {
@@ -328,55 +338,52 @@ export async function hardDeleteEmployee(id: string): Promise<Employee> {
     throw new Error('Employee not found');
   }
 
-  // Delete all related data sequentially (D1 does not support interactive transactions)
-  // 1. Soft delete leave requests where employee is requester or approver
-  await db.leave_requests.updateMany({
-    where: {
-      OR: [
-        { employeeId: id },
-        { approvedById: id },
-      ],
-    },
-    data: { deletedAt: new Date() },
-  });
+  // Attendance corrections must be deleted before the attendances they belong to,
+  // so collect the IDs up front and order the deletes accordingly.
+  const attendanceIds = (
+    await db.attendances.findMany({
+      where: { employeeId: id },
+      select: { id: true },
+    })
+  ).map(a => a.id);
 
-  // 2. Delete quiz submissions
-  await db.quiz_submissions.deleteMany({
-    where: { employeeId: id },
-  });
+  // Run the whole cleanup in one atomic transaction so a failure mid-way
+  // rolls back instead of leaving the employee behind with orphans removed.
+  // leave_requests must be physically deleted: its employeeId FK is ON DELETE
+  // RESTRICT, so any remaining row would block the final employee delete.
+  const results = await db.$transaction([
+    db.leave_requests.deleteMany({
+      where: {
+        OR: [{ employeeId: id }, { approvedById: id }],
+      },
+    }),
+    db.quiz_submissions.deleteMany({
+      where: { employeeId: id },
+    }),
+    db.admin_activity_logs.deleteMany({
+      where: { adminId: id },
+    }),
+    // corrections only if this employee actually has attendance records
+    ...(attendanceIds.length > 0
+      ? [
+          db.attendance_corrections.deleteMany({
+            where: { attendanceId: { in: attendanceIds } },
+          }),
+        ]
+      : []),
+    db.attendances.deleteMany({
+      where: { employeeId: id },
+    }),
+    db.work_schedules.deleteMany({
+      where: { employeeId: id },
+    }),
+    db.employees.delete({
+      where: { id },
+    }),
+  ]);
 
-  // 3. Delete admin activity logs
-  await db.admin_activity_logs.deleteMany({
-    where: { adminId: id },
-  });
-
-  // 4. Delete attendance records (and cascade delete corrections and quiz submissions via attendance)
-  const attendances = await db.attendances.findMany({
-    where: { employeeId: id },
-    select: { id: true },
-  });
-
-  // Delete corrections linked to these attendances
-  if (attendances.length > 0) {
-    await db.attendance_corrections.deleteMany({
-      where: { attendanceId: { in: attendances.map(a => a.id) } },
-    });
-  }
-
-  // Delete attendances
-  await db.attendances.deleteMany({
-    where: { employeeId: id },
-  });
-
-  // 5. Delete work schedules
-  await db.work_schedules.deleteMany({
-    where: { employeeId: id },
-  });
-
-  // Now delete the employee
-  const deletedEmployee = await db.employees.delete({
-    where: { id },
-  });
+  // Last element of the transaction is the employees.delete result.
+  const deletedEmployee = results[results.length - 1];
 
   return mapToEmployee(deletedEmployee);
 }

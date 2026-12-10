@@ -8,7 +8,7 @@ import {
 export async function GET(request: NextRequest) {
   try {
     // Mandatory session gate: valid token + active, unexpired server-side
-    // session (check-only, never extends the idle timeout).
+    // session (check-only, validates against absolute timeout).
     const auth = await authenticate(request);
     if (!auth.isAuthenticated || !auth.user) {
       return renderAuthError(auth);

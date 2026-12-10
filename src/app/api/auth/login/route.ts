@@ -60,7 +60,7 @@ export async function POST(request: NextRequest) {
     // - rememberMe OFF -> NON-persistent session cookie: NO maxAge and NO
     //   expires are set, so the browser treats it as a session cookie that
     //   is discarded when the browser closes. The server-side session is
-    //   still governed by the 30-min idle / 8-hour absolute timeouts.
+    //   still governed by the 8-hour absolute timeout.
     const cookieOptions: {
       name: string;
       value: string;

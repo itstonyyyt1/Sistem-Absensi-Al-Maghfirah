@@ -347,6 +347,13 @@ export const attendanceApi = {
     return fetchAPI<{ data: any }>('/attendance/check-out');
   },
 
+  /** Get lembur check-out info (today's attendance + active quiz; ungated) */
+  getCheckOutLembur: async () => {
+    return fetchAPI<{ data: { attendance: any; quiz: any } }>(
+      '/attendance/check-out-lembur'
+    );
+  },
+
   /** Check in (absen masuk) */
   checkIn: async (data: {
     latitude: number;
@@ -384,24 +391,7 @@ export const attendanceApi = {
     });
   },
 
-  /** Check in lembur (absen masuk lembur) */
-  checkInLembur: async (data: {
-    latitude: number;
-    longitude: number;
-    accuracy?: number;
-  }) => {
-    return fetchAPI<{ 
-      success: boolean; 
-      message: string; 
-      data: any;
-      status: string;
-    }>('/attendance/check-in-lembur', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
-  },
-
-  /** Check out lembur (absen pulang lembur) */
+  /** Check out lembur (absen pulang lembur) — jam lembur 17.00–20.00 WIB; setelah 20.00 WIB tetap diterima, dicatat maksimal 20.00 WIB */
   checkOutLembur: async (data: {
     latitude: number;
     longitude: number;
@@ -636,7 +626,7 @@ export const attendanceCorrectionApi = {
   /** Get all attendance corrections (admin only) with filtering */
   getAll: async (params?: {
     status?: 'pending' | 'approved' | 'rejected';
-    jenisKoreksi?: 'koreksi_masuk' | 'koreksi_pulang' | 'koreksi_keduanya' | 'koreksi_masuk_lembur' | 'koreksi_pulang_lembur' | 'koreksi_lembur_keduanya';
+    jenisKoreksi?: 'koreksi_masuk' | 'koreksi_pulang' | 'koreksi_keduanya' | 'koreksi_pulang_lembur';
     adminId?: string;
     page?: number;
     limit?: number;

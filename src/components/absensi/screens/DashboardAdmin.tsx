@@ -18,6 +18,7 @@ import {
   ClipboardList,
   AlertTriangle,
   TriangleAlert,
+  Timer,
 } from "lucide-react";
 import {
   Card,
@@ -27,6 +28,12 @@ import {
   StatusBadge,
 } from "../shared/ui";
 import type { StatusType } from "../shared/ui";
+import {
+  buildDonutSegments,
+  attendancePercent,
+  type DonutStats,
+  type DonutSegment,
+} from "./donutChart";
 import { DateChip } from "../shared/form";
 import {
   PENGAJUAN_LIST,
@@ -322,53 +329,27 @@ export function DashboardAdmin({
         <DateChip date={new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} />
       </div>
 
-      {/* KPI cards - using real data */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
-        <KpiCard label="Total Karyawan" value={kpiStats.totalKaryawan} icon={Users} tone="blue" />
-        <KpiCard label="Hadir Hari Ini" value={kpiStats.hadir} icon={CheckCircle2} tone="green" highlight />
-        <KpiCard label="Terlambat" value={kpiStats.terlambat} icon={Clock} tone="amber" />
-        <KpiCard label="Tidak Hadir" value={kpiStats.tidakHadir} icon={XCircle} tone="red" />
-        {leaveStats && (
-          <>
-            <KpiCard label="Pengajuan Izin" value={leaveStats.byJenis.izin} icon={FileText} tone="blue" />
-            <KpiCard label="Pengajuan Sakit" value={leaveStats.byJenis.sakit} icon={Cross} tone="green" />
-            <KpiCard label="Pengajuan Cuti" value={leaveStats.byJenis.cuti} icon={TriangleAlert} tone="blue" />
-          </>
-        )}
-      </div>
+      {/* KPI cards — Row 1: main attendance stats */}
+      <div className="space-y-3">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+          <KpiCard label="Total Karyawan" value={kpiStats.totalKaryawan} icon={Users} tone="blue" />
+          <KpiCard label="Hadir Hari Ini" value={kpiStats.hadir} icon={CheckCircle2} tone="green" highlight />
+          <KpiCard label="Hadir Tepat Waktu" value={kpiStats.tepatWaktu} icon={Timer} tone="teal" />
+          <KpiCard label="Terlambat" value={kpiStats.terlambat} icon={Clock} tone="amber" />
+        </div>
 
-      {/* List of Absent Employees - only show when there are absent employees */}
-      {absentEmployees.length > 0 && (
-        <Card>
-          <CardHeader
-            title={`Karyawan Tidak Hadir (${absentEmployees.length})`}
-            icon={XCircle}
-            iconColor="red"
-          />
-          <CardBody>
-            <div className="divide-y divide-slate-100">
-              {absentEmployees.map((emp, idx) => (
-                <div
-                  key={emp.id}
-                  className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-slate-50"
-                >
-                  <div className="flex items-center gap-3">
-                    <span className="text-xs text-slate-400">{idx + 1}</span>
-                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-red-400 to-pink-500 text-white">
-                      <Users className="h-4 w-4" />
-                    </div>
-                    <div>
-                      <p className="font-medium text-slate-900">{emp.nama}</p>
-                      <p className="text-xs text-slate-500">{emp.jabatan}</p>
-                    </div>
-                  </div>
-                  <StatusBadge status="tidak-hadir" />
-                </div>
-              ))}
-            </div>
-          </CardBody>
-        </Card>
-      )}
+        {/* KPI cards — Row 2: leave requests + Tidak Hadir */}
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+          {leaveStats && (
+            <>
+              <KpiCard label="Pengajuan Izin" value={leaveStats.byJenis.izin} icon={FileText} tone="blue" />
+              <KpiCard label="Pengajuan Sakit" value={leaveStats.byJenis.sakit} icon={Cross} tone="green" />
+              <KpiCard label="Pengajuan Cuti" value={leaveStats.byJenis.cuti} icon={TriangleAlert} tone="blue" />
+            </>
+          )}
+          <KpiCard label="Tidak Hadir" value={kpiStats.tidakHadir} icon={XCircle} tone="red" />
+        </div>
+      </div>
 
       {/* Quick access */}
       <div>
@@ -412,6 +393,39 @@ export function DashboardAdmin({
           })}
         </div>
       </div>
+
+      {/* List of Absent Employees - only show when there are absent employees */}
+      {absentEmployees.length > 0 && (
+        <Card>
+          <CardHeader
+            title={`Karyawan Tidak Hadir (${absentEmployees.length})`}
+            icon={XCircle}
+            iconColor="red"
+          />
+          <CardBody>
+            <div className="divide-y divide-slate-100">
+              {absentEmployees.map((emp, idx) => (
+                <div
+                  key={emp.id}
+                  className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-slate-50"
+                >
+                  <div className="flex items-center gap-3">
+                    <span className="text-xs text-slate-400">{idx + 1}</span>
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-red-400 to-pink-500 text-white">
+                      <Users className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <p className="font-medium text-slate-900">{emp.nama}</p>
+                      <p className="text-xs text-slate-500">{emp.jabatan}</p>
+                    </div>
+                  </div>
+                  <StatusBadge status="tidak-hadir" />
+                </div>
+              ))}
+            </div>
+          </CardBody>
+        </Card>
+      )}
 
       {/* Charts row */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
@@ -688,41 +702,27 @@ function LineChart7Days({ data }: { data: LineChartDataPoint[] }) {
 }
 
 /* Donut chart using SVG */
-function DonutChart({ stats }: { stats: { hadir: number; terlambat: number; tidakHadir: number; izin: number; sakit: number; cuti: number; tepatWaktu: number } }) {
-  const hadir = Number.isFinite(stats.hadir) ? stats.hadir : 0;
-  const terlambat = Number.isFinite(stats.terlambat) ? stats.terlambat : 0;
-  const tidakHadir = Number.isFinite(stats.tidakHadir) ? stats.tidakHadir : 0;
-  const izin = Number.isFinite(stats.izin) ? stats.izin : 0;
-  const sakit = Number.isFinite(stats.sakit) ? stats.sakit : 0;
-  const cuti = Number.isFinite(stats.cuti) ? stats.cuti : 0;
-  const tepatWaktu = Number.isFinite(stats.tepatWaktu) ? stats.tepatWaktu : 0;
-  const segments = [
-    { label: "Hadir", value: hadir + terlambat, color: "#10b981" },
-    { label: "Tepat Waktu", value: tepatWaktu, color: "#06b6d4" },
-    { label: "Izin", value: izin, color: "#f59e0b" },
-    { label: "Sakit", value: sakit, color: "#6366f1" },
-    { label: "Cuti", value: cuti, color: "#a855f7" },
-    { label: "Tidak Hadir", value: tidakHadir, color: "#94a3b8" },
-  ];
-  const total = segments.reduce((a, s) => a + s.value, 0);
+function DonutChart({ stats }: { stats: DonutStats }) {
+  const totalKaryawan = Number.isFinite(stats.totalKaryawan) ? stats.totalKaryawan : 0;
+  const segments = buildDonutSegments(stats);
+  // Denominator is total active employees, not the sum of segments, so the
+  // percentages reflect each group's share of the whole workforce.
+  const total = totalKaryawan;
+  const hadirPercent = attendancePercent(stats);
   const radius = 55;
   const stroke = 22;
   const cx = 75;
   const cy = 75;
   const circ = 2 * Math.PI * radius;
 
+  const arcs: Array<DonutSegment & { dash: number; offset: number }> = [];
   let offset = 0;
-  const arcs = segments.map((s) => {
+  for (const s of segments) {
     const fraction = total > 0 ? s.value / total : 0;
     const dash = fraction * circ;
-    const arc = {
-      ...s,
-      dash,
-      offset: circ - offset,
-    };
+    arcs.push({ ...s, dash, offset: circ - offset });
     offset += dash;
-    return arc;
-  });
+  }
 
   return (
     <div className="flex w-full flex-col items-center gap-5">
@@ -747,7 +747,7 @@ function DonutChart({ stats }: { stats: { hadir: number; terlambat: number; tida
         <div className="absolute inset-0 flex flex-col items-center justify-center">
           {total > 0 ? (
             <>
-              <span className="text-3xl font-extrabold text-slate-900">{Math.round(((hadir + terlambat) / total) * 100)}%</span>
+              <span className="text-3xl font-extrabold text-slate-900">{hadirPercent}%</span>
               <span className="text-xs font-bold text-slate-500">Hadir</span>
             </>
           ) : (

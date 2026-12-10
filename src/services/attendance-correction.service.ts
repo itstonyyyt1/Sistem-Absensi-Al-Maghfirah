@@ -78,11 +78,11 @@ async function buildAttendanceUpdateForCorrection(
     if (pulangLembur) update.jamPulangLembur = pulangLembur;
   }
 
-  if (isMasukLembur || isPulangLembur) {
-    // Koreksi lembur: tandai hari tersebut sebagai lembur
-    update.status = 'lembur';
-    update.keterangan = null;
-  } else if (correction.jamMasukBaru && correction.employeeId) {
+  // D-4: Koreksi lembur TIDAK mengubah status dasar menjadi 'lembur'. Lembur
+  // hanya memperbarui field lembur (jamMasukLembur/jamPulangLembur) di atas
+  // record kehadiran reguler; status dasar hadir/terlambat dipertahankan, dan
+  // tampilan "Hadir, Lembur"/"Terlambat, Lembur" diturunkan dari field lembur.
+  if (correction.jamMasukBaru && correction.employeeId) {
     // Hitung ulang hadir/terlambat dari waktu masuk yang dikoreksi
     // terhadap jadwal kerja karyawan
     const schedule = await getWorkScheduleByEmployeeId(correction.employeeId);
@@ -92,9 +92,8 @@ async function buildAttendanceUpdateForCorrection(
     const wibMinutes =
       (correctedMasuk.getUTCHours() + 7) * 60 + correctedMasuk.getUTCMinutes();
     const terlambat = wibMinutes > scheduledMinutes;
-    const hasLembur = Boolean(attendance.jamMasukLembur || attendance.jamPulangLembur);
-    update.status = hasLembur ? 'lembur' : terlambat ? 'terlambat' : 'hadir';
-    update.keterangan = terlambat && !hasLembur ? 'Terlambat' : null;
+    update.status = terlambat ? 'terlambat' : 'hadir';
+    update.keterangan = terlambat ? 'Terlambat' : null;
   }
 
   return update;
@@ -351,7 +350,7 @@ export async function createAdminAttendanceCorrection(
       jamMasukBaru: validatedInput.jamMasukBaru ? new Date(`1970-01-01T${validatedInput.jamMasukBaru}:00.000Z`) : null,
       jamPulangBaru: validatedInput.jamPulangBaru ? new Date(`1970-01-01T${validatedInput.jamPulangBaru}:00.000Z`) : null,
       jamMasukLemburBaru: validatedInput.jamMasukLemburBaru ? new Date(`1970-01-01T${validatedInput.jamMasukLemburBaru}:00.000Z`) : null,
-      jamPulangLemburBaru: validatedInput.jamPulangLemburBaru ? new Date(`1970-01-01T${validatedInput.jamPulangLemburBaru}:00:00Z`) : null,
+      jamPulangLemburBaru: validatedInput.jamPulangLemburBaru ? new Date(`1970-01-01T${validatedInput.jamPulangLemburBaru}:00.000Z`) : null,
       status: 'pending' as AttendanceCorrectionStatus,
     },
     include: {

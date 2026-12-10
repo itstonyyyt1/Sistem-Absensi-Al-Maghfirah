@@ -252,21 +252,20 @@ export interface DetailLaporanRow {
   hari: string;
   jamMasuk: string | null;
   jamPulang: string | null;
-  jamMasukLembur: string | null;
   jamPulangLembur: string | null;
   status: StatusType;
   keterangan: string;
 }
 
 export const DETAIL_LAPORAN_LIST: DetailLaporanRow[] = [
-  { id: 1, nama: "Arif Fatoni", tanggal: "02 Nov 2026", hari: "Senin", jamMasuk: "08:00", jamPulang: "17:00", jamMasukLembur: null, jamPulangLembur: null, status: "hadir", keterangan: "Tepat waktu" },
-  { id: 2, nama: "Arif Fatoni", tanggal: "03 Nov 2026", hari: "Selasa", jamMasuk: "08:05", jamPulang: "17:00", jamMasukLembur: null, jamPulangLembur: null, status: "hadir", keterangan: "Tepat waktu" },
-  { id: 3, nama: "Arif Fatoni", tanggal: "04 Nov 2026", hari: "Rabu", jamMasuk: "08:00", jamPulang: "17:00", jamMasukLembur: null, jamPulangLembur: null, status: "hadir", keterangan: "Tepat waktu" },
-  { id: 4, nama: "Arif Fatoni", tanggal: "05 Nov 2026", hari: "Kamis", jamMasuk: "08:00", jamPulang: null, jamMasukLembur: "19:05", jamPulangLembur: "21:00", status: "lembur", keterangan: "Lembur penyelesaian laporan" },
-  { id: 5, nama: "Arif Fatoni", tanggal: "06 Nov 2026", hari: "Jumat", jamMasuk: "08:10", jamPulang: "17:05", jamMasukLembur: null, jamPulangLembur: null, status: "hadir", keterangan: "Tepat waktu" },
-  { id: 6, nama: "Arif Fatoni", tanggal: "07 Nov 2026", hari: "Sabtu", jamMasuk: null, jamPulang: null, jamMasukLembur: null, jamPulangLembur: null, status: "libur", keterangan: "Hari Libur (Akhir Pekan)" },
-  { id: 7, nama: "Arif Fatoni", tanggal: "08 Nov 2026", hari: "Minggu", jamMasuk: null, jamPulang: null, jamMasukLembur: null, jamPulangLembur: null, status: "libur", keterangan: "Hari Libur (Akhir Pekan)" },
-  { id: 8, nama: "Arif Fatoni", tanggal: "09 Nov 2026", hari: "Senin", jamMasuk: "08:00", jamPulang: "17:00", jamMasukLembur: null, jamPulangLembur: null, status: "hadir", keterangan: "Tepat waktu" },
-  { id: 9, nama: "Arif Fatoni", tanggal: "10 Nov 2026", hari: "Selasa", jamMasuk: "08:00", jamPulang: null, jamMasukLembur: "19:10", jamPulangLembur: "21:00", status: "lembur", keterangan: "Lembur persiapan event" },
-  { id: 10, nama: "Arif Fatoni", tanggal: "11 Nov 2026", hari: "Rabu", jamMasuk: "08:05", jamPulang: "17:00", jamMasukLembur: null, jamPulangLembur: null, status: "terlambat", keterangan: "Terlambat 5 menit" },
+  { id: 1, nama: "Arif Fatoni", tanggal: "02 Nov 2026", hari: "Senin", jamMasuk: "08:00", jamPulang: "17:00", jamPulangLembur: null, status: "hadir", keterangan: "Tepat waktu" },
+  { id: 2, nama: "Arif Fatoni", tanggal: "03 Nov 2026", hari: "Selasa", jamMasuk: "08:05", jamPulang: "17:00", jamPulangLembur: null, status: "hadir", keterangan: "Tepat waktu" },
+  { id: 3, nama: "Arif Fatoni", tanggal: "04 Nov 2026", hari: "Rabu", jamMasuk: "08:00", jamPulang: "17:00", jamPulangLembur: null, status: "hadir", keterangan: "Tepat waktu" },
+  { id: 4, nama: "Arif Fatoni", tanggal: "05 Nov 2026", hari: "Kamis", jamMasuk: "08:00", jamPulang: null, jamPulangLembur: "21:00", status: "lembur", keterangan: "Lembur penyelesaian laporan" },
+  { id: 5, nama: "Arif Fatoni", tanggal: "06 Nov 2026", hari: "Jumat", jamMasuk: "08:10", jamPulang: "17:05", jamPulangLembur: null, status: "hadir", keterangan: "Tepat waktu" },
+  { id: 6, nama: "Arif Fatoni", tanggal: "07 Nov 2026", hari: "Sabtu", jamMasuk: null, jamPulang: null, jamPulangLembur: null, status: "libur", keterangan: "Hari Libur (Akhir Pekan)" },
+  { id: 7, nama: "Arif Fatoni", tanggal: "08 Nov 2026", hari: "Minggu", jamMasuk: null, jamPulang: null, jamPulangLembur: null, status: "libur", keterangan: "Hari Libur (Akhir Pekan)" },
+  { id: 8, nama: "Arif Fatoni", tanggal: "09 Nov 2026", hari: "Senin", jamMasuk: "08:00", jamPulang: "17:00", jamPulangLembur: null, status: "hadir", keterangan: "Tepat waktu" },
+  { id: 9, nama: "Arif Fatoni", tanggal: "10 Nov 2026", hari: "Selasa", jamMasuk: "08:00", jamPulang: null, jamPulangLembur: "21:00", status: "lembur", keterangan: "Lembur persiapan event" },
+  { id: 10, nama: "Arif Fatoni", tanggal: "11 Nov 2026", hari: "Rabu", jamMasuk: "08:05", jamPulang: "17:00", jamPulangLembur: null, status: "terlambat", keterangan: "Terlambat 5 menit" },
 ];

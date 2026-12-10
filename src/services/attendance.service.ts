@@ -16,7 +16,6 @@ import {
   getCurrentJakartaDateTime,
   getTodayStartInJakarta,
   getTomorrowEndInJakarta,
-  isTimeInRangeInJakarta,
   getJakartaDayBounds,
 } from '@/lib/utils';
 
@@ -340,87 +339,14 @@ export async function processCheckOut(
 }
 
 /**
- * Process check-in lembur (overtime check-in)
- * - Can only check-in between 19:00 WIB and 21:00 WIB (inclusive)
- * - Must have already checked in normally
- * - Uses Asia/Jakarta timezone for time validation
- */
-export async function processCheckInLembur(
-  employeeId: string,
-  input: CheckInInput
-) {
-  const db = getDb();
-  // Get today's date in Jakarta timezone
-  const today = getTodayStartInJakarta();
-  const tomorrow = getTomorrowEndInJakarta();
-
-  // Validate current time is within 19:00-21:00 WIB window
-  if (!isTimeInRangeInJakarta(19, 0, 21, 0)) {
-    const currentTime = getCurrentTimeInJakarta();
-    throw new Error(`Absen masuk lembur hanya dapat dilakukan mulai pukul 19.00 WIB sampai 21.00 WIB. Waktu saat ini: ${currentTime}`);
-  }
-
-  // Must have already checked in normally
-  const attendance = await db.attendances.findFirst({
-    where: {
-      employeeId,
-      tanggal: {
-        gte: today,
-        lt: tomorrow,
-      },
-      jamMasuk: { not: null },
-    },
-  });
-
-  if (!attendance) {
-    throw new Error('Anda belum melakukan absen masuk. Silakan absen masuk terlebih dahulu.');
-  }
-
-  // If already checked out, cannot do lembur
-  if (attendance.jamPulang) {
-    throw new Error('Anda sudah melakukan absen pulang. Tidak bisa absen lembur.');
-  }
-
-  // Validate GPS position
-  const gpsValidation = await validatePositionAgainstAnyLocation({
-    latitude: input.latitude,
-    longitude: input.longitude,
-    accuracy: input.accuracy,
-  });
-
-  if (!gpsValidation) {
-    throw new Error('Tidak ada lokasi GPS aktif yang tersedia');
-  }
-
-  if (!gpsValidation.isValid) {
-    throw new Error('Lokasi Anda tidak valid. Anda berada di luar radius yang diizinkan');
-  }
-
-  // Get current Jakarta datetime for storage
-  const jakartaDateTime = getCurrentJakartaDateTime();
-
-  // Update attendance with lembur check-in time
-  const updatedAttendance = await db.attendances.update({
-    where: { id: attendance.id },
-    data: {
-      jamMasukLembur: jakartaDateTime,
-      status: 'lembur',
-      gpsLocationId: gpsValidation.location?.id,
-    },
-  });
-
-  return {
-    success: true,
-    attendance: updatedAttendance,
-    message: 'Absen masuk lembur berhasil',
-    status: 'lembur',
-  };
-}
-
-/**
  * Process check-out lembur (overtime check-out)
- * - Can only check-out after 19:00 WIB
- * - Check-out time is clamped to 21:00 WIB maximum
+ * - The ONLY overtime attendance action (no separate lembur check-in)
+ * - Can only check-out after 17:00 WIB
+ * - Check-out after 20:00 WIB is still accepted, but recorded as 20:00 WIB maximum
+ * - REQUIRES a valid same-day regular attendance record: the record must exist,
+ *   have a non-null jamMasuk (regular check-in was performed), and its base
+ *   status must be 'hadir' or 'terlambat'. Lembur never creates a new
+ *   Attendance record and never changes the record's base status.
  * - Uses Asia/Jakarta timezone for time validation
  */
 export async function processCheckOutLembur(
@@ -432,13 +358,12 @@ export async function processCheckOutLembur(
   const today = getTodayStartInJakarta();
   const tomorrow = getTomorrowEndInJakarta();
 
-  // Validate current time is after 19:00 WIB
-  if (!isTimeAfterOrEqualInJakarta(19, 0)) {
+  // Validate current time is after 17:00 WIB
+  if (!isTimeAfterOrEqualInJakarta(17, 0)) {
     const currentTime = getCurrentTimeInJakarta();
-    throw new Error(`Absen pulang lembur hanya dapat dilakukan mulai pukul 19.00 WIB.  Waktu saat ini: ${currentTime}`);
+    throw new Error(`Absen pulang lembur hanya dapat dilakukan mulai pukul 17.00 WIB. Waktu saat ini: ${currentTime}`);
   }
 
-  // Find today's attendance record
   const attendance = await db.attendances.findFirst({
     where: {
       employeeId,
@@ -449,18 +374,25 @@ export async function processCheckOutLembur(
     },
   });
 
-  if (!attendance) {
-    throw new Error('Anda belum melakukan absen hari ini');
+  // Fast-path duplicate check (a quick rejection for the common case; the
+  // authoritative, atomic duplicate guard lives inside the transaction below)
+  if (attendance?.jamPulangLembur) {
+    throw new Error('Anda sudah melakukan absen pulang lembur hari ini');
   }
 
-  // Must have lembur check-in first
-  if (!attendance.jamMasukLembur) {
-    throw new Error('Anda belum melakukan absen masuk lembur. Silakan absen masuk lembur terlebih dahulu.');
-  }
-
-  // If already checked out (normal), cannot do lembur checkout
-  if (attendance.jamPulang) {
-    throw new Error('Anda sudah melakukan absen pulang. Tidak bisa absen pulang lembur.');
+  // Business rule: lembur is only allowed on top of a valid same-day regular
+  // attendance record — the record must exist, have jamMasuk filled (regular
+  // check-in performed), and its base status must be 'hadir' or 'terlambat'.
+  // Lembur therefore never creates a new attendance record (no "Hanya Lembur"
+  // day), and holidays without a regular check-in are automatically rejected.
+  if (
+    !attendance ||
+    !attendance.jamMasuk ||
+    (attendance.status !== 'hadir' && attendance.status !== 'terlambat')
+  ) {
+    throw new Error(
+      'Anda belum melakukan absensi reguler hari ini. Silakan lakukan absensi reguler sebelum melakukan lembur.'
+    );
   }
 
   // Validate GPS position
@@ -536,55 +468,75 @@ export async function processCheckOutLembur(
     }
   }
 
-  // Submit quiz if answer provided
-  let quizSubmission: any = null;
-  if (input.quizAnswer && attendance.id && quizForVerification) {
-    quizSubmission = await db.quiz_submissions.create({
-      data: {
-        quizId: quizForVerification.id,
-        employeeId,
-        attendanceId: attendance.id,
-        jawaban: input.quizAnswer,
-        isBenar: input.quizAnswer === quizForVerification.kunci,
-      },
-    });
-  }
-
-  // Get current Jakarta time in minutes
-  const currentMinutes = getCurrentTimeInJakarta().split(':').map(Number);
-  const currentTimeMinutes = currentMinutes[0] * 60 + currentMinutes[1];
-  const maxTimeMinutes = 21 * 60; // 21:00
-
   // Determine the time to store:
-  // - Before or at 21:00 WIB: use actual time
-  // - After 21:00 WIB: clamp to 21:00 WIB
-  let jamPulangLembur: Date;
-  const jakartaDateTime = getCurrentJakartaDateTime();
-  
-  if (currentTimeMinutes > maxTimeMinutes) {
-    // Clamp to 21:00 WIB. 21:00 WIB = 14:00 UTC (the stored jamPulang values
-    // are real UTC instants; 14:00 UTC is the moment of 21:00 WIB today).
-    const clampedDate = new Date(jakartaDateTime);
-    clampedDate.setUTCHours(14, 0, 0, 0); // 14:00 UTC = 21:00 WIB
-    jamPulangLembur = clampedDate;
-  } else {
-    jamPulangLembur = jakartaDateTime;
-  }
+  // - At or before 20:00 WIB: use actual time
+  // - After 20:00 WIB: still accepted, but clamp to 20:00 WIB
+  const now = new Date();
+  // 20:00 WIB = 13:00 UTC (the stored jam* values are real UTC instants;
+  // 13:00 UTC is the moment of 20:00 WIB on the same UTC day as `now`).
+  const clampTime = new Date(now);
+  clampTime.setUTCHours(13, 0, 0, 0); // 13:00 UTC = 20:00 WIB
+  const isClamped = now.getTime() > clampTime.getTime();
+  const jamPulangLembur = isClamped ? clampTime : now;
 
-  // Update attendance with lembur check-out time
-  const updatedAttendance = await db.attendances.update({
-    where: { id: attendance.id },
-    data: {
-      jamPulangLembur,
-      latPulang: input.latitude,
-      longPulang: input.longitude,
-      gpsLocationId: gpsValidation.location?.id,
-    },
-  });
+  // Atomic duplicate guard + quiz persistence (F-01, F-03).
+  // Everything that writes for this check-out happens inside one interactive
+  // transaction so a failure after the attendance write rolls back BOTH
+  // writes (the quiz can never be lost while the attendance was saved), and
+  // two concurrent requests can never both succeed:
+  //   - update path: conditional updateMany re-evaluates its WHERE clause
+  //     after lock acquisition, so a concurrent winner makes count === 0.
+  //
+  // The update is the ONLY write path: lembur requires a valid same-day
+  // regular attendance record (enforced above), so no create-branch exists.
+  // The WHERE clause additionally re-checks jamMasuk != null so a
+  // concurrent change that strips the regular check-in still makes the loser
+  // fail instead of writing lembur onto a record with no regular attendance.
+  const { updatedAttendance, quizSubmission } = await db.$transaction(
+    async (tx) => {
+      let updatedAttendance: { id: string };
+      // F-04: only write the lembur-relevant field. The regular
+      // jamMasuk/jamPulang/latPulang/longPulang/keterangan and the
+      // hadir/terlambat status of the existing record are preserved —
+      // lembur never flips the base status to 'lembur'.
+      const upd = await tx.attendances.updateMany({
+        where: {
+          id: attendance.id,
+          jamPulangLembur: null,
+          jamMasuk: { not: null },
+        },
+        data: { jamPulangLembur },
+      });
+      if (upd.count === 0) {
+        throw new Error(
+          'Anda sudah melakukan absen pulang lembur hari ini'
+        );
+      }
+      updatedAttendance = { id: attendance.id };
+
+      // Quiz submission lives in the SAME transaction as the attendance
+      // write (F-03). A wrong answer is simply recorded as isBenar: false —
+      // it never throws, so it can never block the check-out.
+      let quizSubmission: any = null;
+      if (input.quizAnswer && updatedAttendance.id && quizForVerification) {
+        quizSubmission = await tx.quiz_submissions.create({
+          data: {
+            quizId: quizForVerification.id,
+            employeeId,
+            attendanceId: updatedAttendance.id,
+            jawaban: input.quizAnswer,
+            isBenar: input.quizAnswer === quizForVerification.kunci,
+          },
+        });
+      }
+
+      return { updatedAttendance, quizSubmission };
+    }
+  );
 
   // Fetch full attendance with relations
   const fullAttendance = await db.attendances.findUnique({
-    where: { id: attendance.id },
+    where: { id: updatedAttendance.id },
     include: {
       gps_locations: true,
       quiz_submissions: true,
@@ -597,7 +549,7 @@ export async function processCheckOutLembur(
     quizSubmission,
     quiz,
     message: 'Absen pulang lembur berhasil',
-    clampedTime: currentTimeMinutes > maxTimeMinutes,
+    clampedTime: isClamped,
     storedTime: jamPulangLembur,
   };
 }
@@ -902,7 +854,9 @@ function getKeteranganForAttendance(att: any, dateObj: Date, hariNama: string): 
 
 /**
  * Get attendance summary statistics for an employee
- * Returns count of each status type within a date range
+ * Returns count of each status type within a date range.
+ * "lembur" counts days where jamPulangLembur is set (overtime check-out
+ * performed on a regular attendance record), NOT status = 'lembur'.
  */
 export async function getAttendanceSummaryStats(
   employeeId: string,
@@ -943,7 +897,7 @@ export async function getAttendanceSummaryStats(
     db.attendances.count({ where: { ...where, status: 'sakit' } }),
     db.attendances.count({ where: { ...where, status: 'cuti' } }),
     db.attendances.count({ where: { ...where, status: 'tidak-hadir' } }),
-    db.attendances.count({ where: { ...where, status: 'lembur' } }),
+    db.attendances.count({ where: { ...where, jamPulangLembur: { not: null } } }),
     db.attendances.count({ where: { ...where, status: 'libur' } }),
     db.attendances.count({ where: { ...where, status: 'libur-rutin' } }),
   ]);

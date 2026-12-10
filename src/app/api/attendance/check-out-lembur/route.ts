@@ -20,13 +20,6 @@ export async function GET(request: NextRequest) {
   try {
     const attendance = await getTodayAttendance(authResult.user!.id);
 
-    if (!attendance?.jamMasukLembur) {
-      return NextResponse.json(
-        { error: 'Anda belum melakukan check-in lembur hari ini' },
-        { status: 400 }
-      );
-    }
-
     // Get active quiz for lembur check-out (without kunci)
     const quiz = await db.quizzes.findFirst({
       where: {
@@ -71,9 +64,9 @@ export async function GET(request: NextRequest) {
 
 /**
  * POST /api/attendance/check-out-lembur
- * Check out for overtime after lembur check-in
- * - Time validation: must be after 19:00 WIB
- * - Check-out time is clamped to 21:00 WIB maximum
+ * The ONLY overtime attendance action (no separate lembur check-in)
+ * - Time validation: must be after 17:00 WIB
+ * - Check-out after 20:00 WIB is still accepted, but recorded as 20:00 WIB maximum
  * - Uses Asia/Jakarta timezone
  */
 export async function POST(request: NextRequest) {

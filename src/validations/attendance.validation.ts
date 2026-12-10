@@ -5,9 +5,7 @@ export const ATTENDANCE_JENIS_KOREKSI_OPTIONS = [
   'koreksi_masuk',
   'koreksi_pulang',
   'koreksi_keduanya',
-  'koreksi_masuk_lembur',
   'koreksi_pulang_lembur',
-  'koreksi_lembur_keduanya',
 ] as const;
 
 // Valid status persetujuan
@@ -61,7 +59,7 @@ export const createAdminAttendanceCorrectionSchema = z.object({
 ).refine(
   (data) => {
     // At least one time field must be provided based on jenisKoreksi
-    if (['koreksi_masuk', 'koreksi_keduanya', 'koreksi_masuk_lembur', 'koreksi_lembur_keduanya'].includes(data.jenisKoreksi)) {
+    if (['koreksi_masuk', 'koreksi_keduanya'].includes(data.jenisKoreksi)) {
       return !!data.jamMasukBaru && data.jamMasukBaru.trim().length > 0;
     }
     return true;
@@ -69,7 +67,7 @@ export const createAdminAttendanceCorrectionSchema = z.object({
   { message: 'Waktu masuk baru harus diisi untuk jenis koreksi ini', path: ['jamMasukBaru'] }
 ).refine(
   (data) => {
-    if (['koreksi_pulang', 'koreksi_keduanya', 'koreksi_pulang_lembur', 'koreksi_lembur_keduanya'].includes(data.jenisKoreksi)) {
+    if (['koreksi_pulang', 'koreksi_keduanya', 'koreksi_pulang_lembur'].includes(data.jenisKoreksi)) {
       return !!data.jamPulangBaru && data.jamPulangBaru.trim().length > 0;
     }
     return true;
@@ -77,15 +75,7 @@ export const createAdminAttendanceCorrectionSchema = z.object({
   { message: 'Waktu pulang baru harus diisi untuk jenis koreksi ini', path: ['jamPulangBaru'] }
 ).refine(
   (data) => {
-    if (['koreksi_masuk_lembur', 'koreksi_lembur_keduanya'].includes(data.jenisKoreksi)) {
-      return !!data.jamMasukLemburBaru && data.jamMasukLemburBaru.trim().length > 0;
-    }
-    return true;
-  },
-  { message: 'Waktu masuk lembur baru harus diisi untuk jenis koreksi ini', path: ['jamMasukLemburBaru'] }
-).refine(
-  (data) => {
-    if (['koreksi_pulang_lembur', 'koreksi_lembur_keduanya'].includes(data.jenisKoreksi)) {
+    if (['koreksi_pulang_lembur'].includes(data.jenisKoreksi)) {
       return !!data.jamPulangLemburBaru && data.jamPulangLemburBaru.trim().length > 0;
     }
     return true;

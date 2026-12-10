@@ -40,7 +40,6 @@ export type ScreenId =
   | "dashboard-karyawan"
   | "absensi-masuk"
   | "absensi-pulang"
-  | "absensi-masuk-lembur"
   | "absensi-pulang-lembur"
   | "pengajuan-izin"
   | "pengajuan-sakit"
@@ -83,7 +82,6 @@ const KARYAWAN_SCREEN_IDS = new Set<ScreenId>([
   "dashboard-karyawan",
   "absensi-masuk",
   "absensi-pulang",
-  "absensi-masuk-lembur",
   "absensi-pulang-lembur",
   "pengajuan-izin",
   "pengajuan-sakit",
@@ -161,7 +159,6 @@ export const KARYAWAN_NAV: NavItem[] = [
     children: [
       { id: "absensi-masuk", label: "Masuk", icon: ChevronRight },
       { id: "absensi-pulang", label: "Pulang", icon: ChevronRight },
-      { id: "absensi-masuk-lembur", label: "Masuk Lembur", icon: ChevronRight },
       {
         id: "absensi-pulang-lembur",
         label: "Pulang Lembur",
@@ -243,6 +240,21 @@ export const ADMIN_NAV: NavItem[] = [
       },
       { id: "edit-pertanyaan", label: "Edit Pertanyaan", icon: ChevronRight },
       { id: "statistik-kuis", label: "Statistik Hasil Kuis", icon: BarChart3 },
+    ],
+  },
+  {
+    id: "hari-libur-group",
+    label: "Manajemen Hari Libur",
+    icon: CalendarRange,
+    children: [
+      { id: "manajemen-hari-libur", label: "Daftar Hari Libur", icon: ChevronRight },
+      { id: "tambah-hari-libur", label: "Tambah Hari Libur", icon: ChevronRight },
+      { id: "edit-hari-libur", label: "Edit Hari Libur", icon: ChevronRight },
+      {
+        id: "pengaturan-hari-libur-rutin",
+        label: "Pengaturan Hari Libur Rutin",
+        icon: ChevronRight,
+      },
     ],
   },
   {
@@ -354,10 +366,6 @@ export function getBreadcrumb(
     "absensi-pulang": {
       title: "Absensi Pulang",
       subtitle: "Lakukan absensi pulang sesuai lokasi kerja Anda.",
-    },
-    "absensi-masuk-lembur": {
-      title: "Absensi Masuk Lembur",
-      subtitle: "Catat masuk lembur sesuai lokasi kerja Anda.",
     },
     "absensi-pulang-lembur": {
       title: "Absensi Pulang Lembur",

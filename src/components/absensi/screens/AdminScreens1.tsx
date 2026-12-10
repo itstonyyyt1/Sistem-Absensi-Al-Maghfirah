@@ -759,7 +759,6 @@ export function KoreksiAbsensi() {
   const [waktuKoreksi, setWaktuKoreksi] = React.useState({
     masuk: "08:00",
     pulang: "17:00",
-    masukLembur: "",
     pulangLembur: "",
   });
   const [selectedEmployeeId, setSelectedEmployeeId] = React.useState("");
@@ -775,7 +774,7 @@ export function KoreksiAbsensi() {
   React.useEffect(() => {
     async function loadEmployees() {
       try {
-        const response = await fetch('/api/admin/employees');
+        const response = await fetch('/api/admin/employees?pageSize=100');
         if (response.ok) {
           const data = await response.json() as { data: Array<{ id: string; name: string; nip: string; jabatan: string }> };
           setEmployees(data.data || []);
@@ -802,18 +801,16 @@ export function KoreksiAbsensi() {
   // Pemetaan jenis koreksi ke field waktu yang harus ditampilkan.
   // - Waktu Masuk muncul pada: koreksi-masuk & koreksi-keduanya
   // - Waktu Pulang muncul pada: koreksi-pulang & koreksi-keduanya
-  // - Waktu Masuk Lembur muncul pada: koreksi-masuk-lembur & koreksi-lembur-keduanya
-  // - Waktu Pulang Lembur muncul pada: koreksi-pulang-lembur & koreksi-lembur-keduanya
+  // - Waktu Pulang Lembur muncul pada: koreksi-pulang-lembur
   const tampilkanWaktuMasuk = ["koreksi-masuk", "koreksi-keduanya"].includes(koreksiType);
   const tampilkanWaktuPulang = ["koreksi-pulang", "koreksi-keduanya"].includes(koreksiType);
-  const tampilkanWaktuMasukLembur = ["koreksi-masuk-lembur", "koreksi-lembur-keduanya"].includes(koreksiType);
-  const tampilkanWaktuPulangLembur = ["koreksi-pulang-lembur", "koreksi-lembur-keduanya"].includes(koreksiType);
+  const tampilkanWaktuPulangLembur = ["koreksi-pulang-lembur"].includes(koreksiType);
 
   const handleJenisKoreksiChange = (value: string) => {
     setKoreksiType(value);
     // Kosongkan nilai waktu sebelumnya agar nilai dari jenis koreksi lama
     // tidak ikut tersimpan ketika Admin mengganti jenis koreksi.
-    setWaktuKoreksi({ masuk: "", pulang: "", masukLembur: "", pulangLembur: "" });
+    setWaktuKoreksi({ masuk: "", pulang: "", pulangLembur: "" });
   };
 
   return (
@@ -877,12 +874,7 @@ export function KoreksiAbsensi() {
                   setIsSubmitting(false);
                   return;
                 }
-                if (!waktuKoreksi.masukLembur && ["koreksi-masuk-lembur", "koreksi-lembur-keduanya"].includes(koreksiType)) {
-                  setErrorMessage("Waktu masuk lembur harus diisi");
-                  setIsSubmitting(false);
-                  return;
-                }
-                if (!waktuKoreksi.pulangLembur && ["koreksi-pulang-lembur", "koreksi-lembur-keduanya"].includes(koreksiType)) {
+                if (!waktuKoreksi.pulangLembur && ["koreksi-pulang-lembur"].includes(koreksiType)) {
                   setErrorMessage("Waktu pulang lembur harus diisi");
                   setIsSubmitting(false);
                   return;
@@ -900,7 +892,6 @@ export function KoreksiAbsensi() {
                       deskripsi: alasanKoreksi || `Koreksi admin: ${koreksiType}`,
                       jamMasukBaru: waktuKoreksi.masuk || null,
                       jamPulangBaru: waktuKoreksi.pulang || null,
-                      jamMasukLemburBaru: waktuKoreksi.masukLembur || null,
                       jamPulangLemburBaru: waktuKoreksi.pulangLembur || null,
                     }),
                   });
@@ -955,9 +946,7 @@ export function KoreksiAbsensi() {
                       { value: "koreksi-masuk", label: "Koreksi Absen Masuk" },
                       { value: "koreksi-pulang", label: "Koreksi Absen Pulang" },
                       { value: "koreksi-keduanya", label: "Koreksi Absen Keduanya" },
-                      { value: "koreksi-masuk-lembur", label: "Koreksi Absen Masuk Lembur" },
                       { value: "koreksi-pulang-lembur", label: "Koreksi Absen Pulang Lembur" },
-                      { value: "koreksi-lembur-keduanya", label: "Koreksi Absen Lembur Keduanya" },
                     ]}
                   />
                 </Field>
@@ -991,23 +980,6 @@ export function KoreksiAbsensi() {
                       value={waktuKoreksi.pulang}
                       onChange={(event) =>
                         setWaktuKoreksi((prev) => ({ ...prev, pulang: event.target.value }))
-                      }
-                      placeholder="HH:MM"
-                      maxLength={5}
-                      pattern="^([01]?\d|2[0-3]):[0-5]\d$"
-                      required
-                    />
-                  </Field>
-                )}
-                {tampilkanWaktuMasukLembur && (
-                  <Field label="Waktu Masuk Lembur Seharusnya" required hint="Format 24 jam (HH:MM)">
-                    <TextInput
-                      icon={Clock}
-                      type="text"
-                      name="waktuMasukLemburSeharusnya"
-                      value={waktuKoreksi.masukLembur}
-                      onChange={(event) =>
-                        setWaktuKoreksi((prev) => ({ ...prev, masukLembur: event.target.value }))
                       }
                       placeholder="HH:MM"
                       maxLength={5}

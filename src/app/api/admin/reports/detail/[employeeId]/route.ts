@@ -10,7 +10,6 @@ interface DetailLaporanRow {
   hari: string;
   jamMasuk: string | null;
   jamPulang: string | null;
-  jamMasukLembur: string | null;
   jamPulangLembur: string | null;
   status: string;
   keterangan: string;

@@ -1,6 +1,5 @@
 import { getDb } from '@/lib/db';
 import { LaporanRow, DetailLaporanRow } from '@/components/absensi/shared/data';
-import { formatTimeInJakarta } from '@/lib/utils';
 import { isRoutineHoliday, getRoutineHolidayDays, DAY_NAMES_ID } from './routine-holiday.service';
 
 /**
@@ -191,11 +190,16 @@ export async function getAttendanceSummaryByMonth(
     select: {
       status: true,
       employeeId: true,
+      jamPulangLembur: true,
     },
   });
 
   // Group attendances by employee and count by status
   const attendanceCounts = new Map<string, Map<string, number>>();
+  // Lembur per employee: a day counts as lembur when jamPulangLembur is set
+  // (overtime check-out performed on a regular attendance record), NOT when
+  // the record's base status is 'lembur' (historical data only).
+  const lemburCounts = new Map<string, number>();
 
   // Initialize counts for each employee
   for (const emp of employees) {
@@ -219,6 +223,9 @@ export async function getAttendanceSummaryByMonth(
     const existingMap = attendanceCounts.get(empId);
     if (existingMap) {
       existingMap.set(status, (existingMap.get(status) || 0) + 1);
+    }
+    if (att.jamPulangLembur) {
+      lemburCounts.set(empId, (lemburCounts.get(empId) || 0) + 1);
     }
   }
 
@@ -253,7 +260,7 @@ export async function getAttendanceSummaryByMonth(
         izin: counts.get('izin') || 0,
         sakit: counts.get('sakit') || 0,
         cuti: counts.get('cuti') || 0,
-        lembur: counts.get('lembur') || 0,
+        lembur: lemburCounts.get(emp.id) || 0,
         libur: counts.get('libur') || 0,
         liburRutin: routineHolidayCount,
       });
@@ -373,10 +380,9 @@ export async function getAttendanceDetailByEmployee(
         nama: employee.name,
         tanggal: tanggalStr,
         hari: hariNama,
-        jamMasuk: attendance ? formatTimeInJakarta(attendance.jamMasuk?.toISOString()) : null,
-        jamPulang: attendance ? formatTimeInJakarta(attendance.jamPulang?.toISOString()) : null,
-        jamMasukLembur: attendance ? formatTimeInJakarta(attendance.jamMasukLembur?.toISOString()) : null,
-        jamPulangLembur: attendance ? formatTimeInJakarta(attendance.jamPulangLembur?.toISOString()) : null,
+        jamMasuk: attendance?.jamMasuk?.toISOString() ?? null,
+        jamPulang: attendance?.jamPulang?.toISOString() ?? null,
+        jamPulangLembur: attendance?.jamPulangLembur?.toISOString() ?? null,
         status: (attendance?.status || 'libur-rutin') as any,
         keterangan: attendance?.keterangan?.trim() && attendance.keterangan.trim().toLowerCase() !== 'tidak hadir'
           ? attendance.keterangan
@@ -391,10 +397,9 @@ export async function getAttendanceDetailByEmployee(
         nama: employee.name,
         tanggal: tanggalStr,
         hari: hariNama,
-        jamMasuk: attendance ? formatTimeInJakarta(attendance.jamMasuk?.toISOString()) : null,
-        jamPulang: attendance ? formatTimeInJakarta(attendance.jamPulang?.toISOString()) : null,
-        jamMasukLembur: attendance ? formatTimeInJakarta(attendance.jamMasukLembur?.toISOString()) : null,
-        jamPulangLembur: attendance ? formatTimeInJakarta(attendance.jamPulangLembur?.toISOString()) : null,
+        jamMasuk: attendance?.jamMasuk?.toISOString() ?? null,
+        jamPulang: attendance?.jamPulang?.toISOString() ?? null,
+        jamPulangLembur: attendance?.jamPulangLembur?.toISOString() ?? null,
         status: (attendance?.status || 'libur') as any,
         keterangan: attendance?.keterangan?.trim() && attendance.keterangan.trim().toLowerCase() !== 'tidak hadir'
           ? attendance.keterangan
@@ -407,10 +412,9 @@ export async function getAttendanceDetailByEmployee(
         nama: employee.name,
         tanggal: tanggalStr,
         hari: hariNama,
-        jamMasuk: formatTimeInJakarta(attendance.jamMasuk?.toISOString()),
-        jamPulang: formatTimeInJakarta(attendance.jamPulang?.toISOString()),
-        jamMasukLembur: formatTimeInJakarta(attendance.jamMasukLembur?.toISOString()),
-        jamPulangLembur: formatTimeInJakarta(attendance.jamPulangLembur?.toISOString()),
+        jamMasuk: attendance.jamMasuk?.toISOString() ?? null,
+        jamPulang: attendance.jamPulang?.toISOString() ?? null,
+        jamPulangLembur: attendance.jamPulangLembur?.toISOString() ?? null,
         status: attendance.status as any,
         keterangan: attendance.keterangan || '',
       });
@@ -423,7 +427,6 @@ export async function getAttendanceDetailByEmployee(
         hari: hariNama,
         jamMasuk: null,
         jamPulang: null,
-        jamMasukLembur: null,
         jamPulangLembur: null,
         status: 'tidak-hadir' as any,
         keterangan: 'Tidak Hadir',

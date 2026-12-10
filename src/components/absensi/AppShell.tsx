@@ -40,7 +40,7 @@ export function AppShell({
   const [showLogoutConfirm, setShowLogoutConfirm] = React.useState(false);
 
   return (
-    <div className="flex min-h-screen flex-col bg-slate-100">
+    <div className="flex h-dvh flex-col overflow-hidden bg-slate-100">
       {/* Logout confirmation modal */}
       {showLogoutConfirm && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">

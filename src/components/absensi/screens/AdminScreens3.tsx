@@ -30,6 +30,7 @@ import {
   ClipboardList,
   Loader2,
 } from "lucide-react";
+import type { StatusType } from "../shared/ui";
 import {
   Card,
   CardBody,
@@ -2582,6 +2583,118 @@ export function UbahPasswordAdmin() {
 
 /* =============== Detail Laporan Perkaryawan =============== */
 
+/**
+ * Badge status khusus halaman Detail Laporan.
+ * Warna tiap status dibuat saling berbeda agar keterangan seperti
+ * "Libur Rutin" dan "Terlambat" tidak terlihat sama.
+ */
+const DETAIL_STATUS_COLOR: Record<
+  StatusType,
+  { label: string; cls: string; textCls: string }
+> = {
+  hadir: {
+    label: "Hadir",
+    cls: "bg-emerald-100 text-emerald-700",
+    textCls: "text-slate-500",
+  },
+  terlambat: {
+    label: "Terlambat",
+    cls: "bg-violet-100 text-violet-700",
+    textCls: "text-violet-600 font-semibold",
+  },
+  lembur: {
+    label: "Lembur",
+    cls: "bg-indigo-100 text-indigo-700",
+    textCls: "text-indigo-600 font-semibold",
+  },
+  libur: {
+    label: "Libur",
+    cls: "bg-slate-100 text-slate-600",
+    textCls: "text-slate-500",
+  },
+  "libur-rutin": {
+    label: "Libur Rutin",
+    cls: "bg-amber-100 text-amber-700",
+    textCls: "text-amber-600 font-semibold",
+  },
+  izin: {
+    label: "Izin",
+    cls: "bg-blue-100 text-blue-700",
+    textCls: "text-blue-600 font-semibold",
+  },
+  sakit: {
+    label: "Sakit",
+    cls: "bg-sky-100 text-sky-700",
+    textCls: "text-sky-600 font-semibold",
+  },
+  cuti: {
+    label: "Cuti",
+    cls: "bg-teal-100 text-teal-700",
+    textCls: "text-teal-600 font-semibold",
+  },
+  "tidak-hadir": {
+    label: "Tidak Hadir",
+    cls: "bg-rose-100 text-rose-700",
+    textCls: "text-rose-600 font-semibold",
+  },
+  pending: {
+    label: "Menunggu",
+    cls: "bg-blue-100 text-blue-700",
+    textCls: "text-slate-500",
+  },
+  approved: {
+    label: "Disetujui",
+    cls: "bg-emerald-100 text-emerald-700",
+    textCls: "text-slate-500",
+  },
+  rejected: {
+    label: "Ditolak",
+    cls: "bg-rose-100 text-rose-700",
+    textCls: "text-slate-500",
+  },
+  aktif: {
+    label: "Aktif",
+    cls: "bg-emerald-100 text-emerald-700",
+    textCls: "text-slate-500",
+  },
+  tidak_aktif: {
+    label: "Nonaktif",
+    cls: "bg-slate-100 text-slate-600",
+    textCls: "text-slate-500",
+  },
+};
+
+function DetailStatusBadge({
+  status,
+  lembur,
+}: {
+  status: StatusType;
+  lembur?: string | null;
+}) {
+  const m = DETAIL_STATUS_COLOR[status] ?? {
+    label: "Status Tidak Diketahui",
+    cls: "bg-gray-100 text-gray-700",
+    textCls: "text-slate-500",
+  };
+  // Status gabungan: hari dengan absensi reguler (hadir/terlambat) yang
+  // memiliki jamPulangLembur tampil "Hadir, Lembur" / "Terlambat, Lembur".
+  // Baris historis berstatus dasar 'lembur' tetap tampil "Lembur".
+  const label =
+    lembur && (status === "hadir" || status === "terlambat")
+      ? `${m.label}, Lembur`
+      : m.label;
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-bold",
+        m.cls,
+      )}
+    >
+      {label}
+    </span>
+  );
+}
+
 export function DetailLaporanPerkaryawan({
   onNavigate,
 }: {
@@ -2825,7 +2938,6 @@ export function DetailLaporanPerkaryawan({
                   <th className="px-3 py-2.5">Tanggal</th>
                   <th className="px-3 py-2.5">Jam Masuk</th>
                   <th className="px-3 py-2.5">Jam Pulang</th>
-                  <th className="px-3 py-2.5">Masuk Lembur</th>
                   <th className="px-3 py-2.5">Pulang Lembur</th>
                   <th className="px-3 py-2.5">Keterangan</th>
                 </tr>
@@ -2853,34 +2965,37 @@ export function DetailLaporanPerkaryawan({
                         <div className="text-xs text-slate-500">{r.tanggal}</div>
                       </td>
                       <td className="px-3 py-3 font-medium text-slate-700">
-                        {formatTimeInJakarta(r.jamMasuk) ?? (
+                        {r.jamMasuk ? (
+                          formatTimeInJakarta(r.jamMasuk)
+                        ) : (
                           <span className="text-slate-300">&ndash;</span>
                         )}
                       </td>
                       <td className="px-3 py-3 font-medium text-slate-700">
-                        {formatTimeInJakarta(r.jamPulang) ?? (
+                        {r.jamPulang ? (
+                          formatTimeInJakarta(r.jamPulang)
+                        ) : (
                           <span className="text-slate-300">&ndash;</span>
                         )}
                       </td>
                       <td className="px-3 py-3 font-medium text-slate-700">
-                        {formatTimeInJakarta(r.jamMasukLembur) ?? (
-                          <span className="text-slate-300">&ndash;</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-3 font-medium text-slate-700">
-                        {formatTimeInJakarta(r.jamPulangLembur) ?? (
+                        {r.jamPulangLembur ? (
+                          formatTimeInJakarta(r.jamPulangLembur)
+                        ) : (
                           <span className="text-slate-300">&ndash;</span>
                         )}
                       </td>
                       <td className="px-3 py-3">
                         <div className="flex flex-col gap-1">
-                          <StatusBadge status={r.status} />
+                          <DetailStatusBadge
+                            status={r.status}
+                            lembur={r.jamPulangLembur}
+                          />
                           <span
                             className={cn(
                               "text-xs",
-                              r.status === "libur"
-                                ? "font-semibold text-emerald-700"
-                                : "text-slate-500",
+                              DETAIL_STATUS_COLOR[r.status]?.textCls ??
+                                "text-slate-500",
                             )}
                           >
                             {r.keterangan}
@@ -2892,7 +3007,7 @@ export function DetailLaporanPerkaryawan({
                 ) : (
                   <tr>
                     <td
-                      colSpan={8}
+                      colSpan={7}
                       className="px-3 py-10 text-center text-slate-500"
                     >
                       {loading

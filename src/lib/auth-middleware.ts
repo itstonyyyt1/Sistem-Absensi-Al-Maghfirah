@@ -24,9 +24,10 @@ export interface AuthResult {
  * @returns AuthResult with authentication status and user info
  *
  * Session policy: the JWT `sessionId` claim is MANDATORY and must resolve to
- * an active, unexpired session. getSessionInfo is check-only — it never
- * extends the idle timeout. Every session failure returns the standard 401
- * message (SESSION_INVALID_ERROR); business APIs must render that as 401 JSON.
+ * an active, unexpired session. getSessionInfo is check-only — it validates
+ * against the absolute session timeout only. Every session failure returns the
+ * standard 401 message (SESSION_INVALID_ERROR); business APIs must render that
+ * as 401 JSON.
  */
 export async function authenticate(
   request: NextRequest,
@@ -66,8 +67,8 @@ export async function authenticate(
     };
   }
 
-  // The session must exist, be active, and be within its idle and absolute
-  // timeouts. Check-only: this call NEVER extends the idle timeout.
+  // The session must exist, be active, and be within its absolute timeout.
+  // Check-only: this call NEVER extends the timeout.
   const session = await getSessionInfo(payload.sessionId);
   if (!session || session.userId !== payload.id) {
     return {

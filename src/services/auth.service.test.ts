@@ -14,7 +14,6 @@ const generateTokenMock = vi.fn();
 const hashPasswordMock = vi.fn();
 const takeoverSessionMock = vi.fn();
 const getSessionInfoMock = vi.fn();
-const extendIdleTimeoutMock = vi.fn();
 const destroyAllUserSessionsMock = vi.fn();
 const destroySessionMock = vi.fn();
 
@@ -28,7 +27,6 @@ vi.mock('@/lib/auth', () => ({
   hashPassword: hashPasswordMock,
   takeoverSession: takeoverSessionMock,
   getSessionInfo: getSessionInfoMock,
-  extendIdleTimeout: extendIdleTimeoutMock,
   destroyAllUserSessions: destroyAllUserSessionsMock,
   destroySession: destroySessionMock,
 }));

@@ -13,6 +13,7 @@ import {
   resetEmployeePassword,
   checkNipExists,
   checkEmailExists,
+  checkJabatanExists,
 } from '@/services/employee.service';
 
 /**
@@ -87,6 +88,17 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         return NextResponse.json(
           { error: 'Email sudah ada. Email harus unik.' },
           { status: 409 }
+        );
+      }
+    }
+
+    // Check if jabatan kode exists in master data (if being updated)
+    if (validatedInput.jabatan) {
+      const jabatanExists = await checkJabatanExists(validatedInput.jabatan);
+      if (!jabatanExists) {
+        return NextResponse.json(
+          { error: `Kode jabatan "${validatedInput.jabatan}" tidak ditemukan. Tambahkan jabatan tersebut terlebih dahulu.` },
+          { status: 400 }
         );
       }
     }
