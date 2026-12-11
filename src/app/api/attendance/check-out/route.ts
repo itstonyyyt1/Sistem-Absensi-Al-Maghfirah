@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { authenticate, renderAuthError } from '@/lib/auth-middleware';
 import { checkOutSchema } from '@/validations/attendance.validation';
 import { processCheckOut, getTodayAttendance } from '@/services/attendance.service';
+import { getRandomActiveQuizSafe } from '@/services/quiz.service';
 import { getDb } from '@/lib/db';
 import { getTodayStartInJakarta, getTomorrowEndInJakarta } from '@/lib/utils';
 
@@ -10,7 +11,6 @@ import { getTodayStartInJakarta, getTomorrowEndInJakarta } from '@/lib/utils';
  * Get today's attendance for the authenticated employee (for check-out page)
  */
 export async function GET(request: NextRequest) {
-  const db = getDb();
   const authResult = await authenticate(request, ['karyawan']);
 
   if (!authResult.isAuthenticated) {
@@ -19,7 +19,7 @@ export async function GET(request: NextRequest) {
 
   try {
     const attendance = await getTodayAttendance(authResult.user!.id);
-    
+
     if (!attendance?.jamMasuk) {
       return NextResponse.json(
         { error: 'Anda belum melakukan check-in hari ini' },
@@ -27,16 +27,8 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Get active quiz for check-out
-    const quiz = await db.quizzes.findFirst({
-      where: {
-        status: 'aktif',
-        deletedAt: null,
-      },
-      orderBy: {
-        createdAt: 'asc',
-      },
-    });
+    // Get a random active quiz for check-out
+    const quiz = await getRandomActiveQuizSafe();
 
     return NextResponse.json({
       data: {
@@ -101,17 +93,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // If no quizAnswer provided, return the quiz to be answered
+    // If no quizAnswer provided, return a random active quiz to be answered
     if (!validatedData.quizAnswer) {
-      const quiz = await db.quizzes.findFirst({
-        where: {
-          status: 'aktif',
-          deletedAt: null,
-        },
-        orderBy: {
-          createdAt: 'asc',
-        },
-      });
+      const quiz = await getRandomActiveQuizSafe();
 
       if (quiz) {
         return NextResponse.json({

@@ -244,7 +244,7 @@ export async function processCheckOut(
     throw new Error('Lokasi Anda tidak valid. Anda berada di luar radius yang diizinkan');
   }
 
-  // Fetch a random quiz (without answer key) for the employee to answer
+  // Fetch a random active quiz (without answer key) for the employee to answer
   let quiz: any = null;
   const existingQuiz = input.quizId
     ? await db.quizzes.findUnique({ where: { id: input.quizId } })
@@ -265,25 +265,8 @@ export async function processCheckOut(
       },
     });
   } else {
-    quiz = await db.quizzes.findFirst({
-      where: {
-        status: 'aktif',
-        deletedAt: null,
-      },
-      orderBy: {
-        createdAt: 'asc',
-      },
-      select: {
-        id: true,
-        pertanyaan: true,
-        opsiA: true,
-        opsiB: true,
-        opsiC: true,
-        opsiD: true,
-        status: true,
-        pembahasan: true,
-      },
-    });
+    quiz = await db.$queryRaw`SELECT id, pertanyaan, opsiA, opsiB, opsiC, opsiD, status, pembahasan FROM quizzes WHERE status = 'aktif' AND deletedAt IS NULL ORDER BY RANDOM() LIMIT 1`;
+    quiz = quiz[0] ?? null;
   }
 
   // Submit quiz if answer provided
@@ -436,24 +419,11 @@ export async function processCheckOutLembur(
   }
 
   if (!quiz) {
-    quizForVerification = await db.quizzes.findFirst({
-      where: {
-        status: 'aktif',
-        deletedAt: null,
-      },
-      orderBy: {
-        createdAt: 'asc',
-      },
-    });
+    const randomQuizRow: unknown[] = await db.$queryRaw`SELECT id, pertanyaan, opsiA, opsiB, opsiC, opsiD, status, pembahasan, kunci FROM quizzes WHERE status = 'aktif' AND deletedAt IS NULL ORDER BY RANDOM() LIMIT 1`;
+    quizForVerification = randomQuizRow[0] ?? null;
     if (quizForVerification) {
-      quiz = await db.quizzes.findFirst({
-        where: {
-          status: 'aktif',
-          deletedAt: null,
-        },
-        orderBy: {
-          createdAt: 'asc',
-        },
+      quiz = await db.quizzes.findUnique({
+        where: { id: quizForVerification.id },
         select: {
           id: true,
           pertanyaan: true,

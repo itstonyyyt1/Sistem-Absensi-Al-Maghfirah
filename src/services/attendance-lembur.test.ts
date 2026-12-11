@@ -78,6 +78,8 @@ const dbMock: Record<string, any> = {
   // Interactive transaction: the callback receives the same mock db, so
   // writes inside the transaction hit the same vi.fn()s and stay assertable.
   $transaction: vi.fn(),
+  // Raw SQL (random active quiz lookup). Defaults to [] in resetMocks().
+  $queryRaw: vi.fn(),
 };
 dbMock.$transaction.mockImplementation((fn: (tx: any) => Promise<any>) =>
   fn(dbMock),
@@ -152,6 +154,7 @@ function resetMocks() {
   attendances.updateMany.mockResolvedValue({ count: 1 });
   quizzes.findFirst.mockResolvedValue(null); // no active quiz by default
   quizzes.findUnique.mockResolvedValue(null);
+  dbMock.$queryRaw.mockResolvedValue([]); // no random active quiz by default
   holidays.findMany.mockResolvedValue([]);
 }
 

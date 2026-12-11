@@ -2,15 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { authenticate, renderAuthError } from '@/lib/auth-middleware';
 import { checkOutSchema } from '@/validations/attendance.validation';
 import { processCheckOutLembur, getTodayAttendance } from '@/services/attendance.service';
-import { getDb } from '@/lib/db';
-import { getTodayStartInJakarta, getTomorrowEndInJakarta } from '@/lib/utils';
+import { getRandomActiveQuizSafe } from '@/services/quiz.service';
 
 /**
  * GET /api/attendance/check-out-lembur
  * Get today's attendance for the authenticated employee (for check-out page)
  */
 export async function GET(request: NextRequest) {
-  const db = getDb();
   const authResult = await authenticate(request, ['karyawan']);
 
   if (!authResult.isAuthenticated) {
@@ -20,25 +18,8 @@ export async function GET(request: NextRequest) {
   try {
     const attendance = await getTodayAttendance(authResult.user!.id);
 
-    // Get active quiz for lembur check-out (without kunci)
-    const quiz = await db.quizzes.findFirst({
-      where: {
-        status: 'aktif',
-        deletedAt: null,
-      },
-      orderBy: {
-        createdAt: 'asc',
-      },
-      select: {
-        id: true,
-        pertanyaan: true,
-        opsiA: true,
-        opsiB: true,
-        opsiC: true,
-        opsiD: true,
-        status: true,
-      },
-    });
+    // Get a random active quiz for lembur check-out (without kunci)
+    const quiz = await getRandomActiveQuizSafe();
 
     return NextResponse.json({
       data: {

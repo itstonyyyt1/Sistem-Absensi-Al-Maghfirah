@@ -605,22 +605,21 @@ export function AbsensiScreen({ jenis }: AbsensiScreenProps) {
           { key: "D", label: quiz.opsiD },
         ];
         const chosen = options.find((o) => o.key === quizAnswer)!;
-        const isCorrect = response.data?.quizSubmission?.isBenar ?? false;
-        const correctOption = isCorrect ? chosen : null;
+        const isCorrect = response.quizSubmission?.isBenar ?? false;
 
         setQuizResult({
           correct: isCorrect,
           chosenLabel: chosen.label,
           correctLabel: isCorrect ? chosen.label : "",
-          pembahasan: response.data?.quiz?.pembahasan || "",
+          pembahasan: response.quiz?.pembahasan || "",
         });
       }
-      
+
       // Update today's attendance from response
-      if (response.data?.attendance) {
+      if (response.data) {
         setTodayAttendance(prev => ({
           ...prev,
-          data: response.data.attendance
+          data: response.data
         }));
       }
       
@@ -767,11 +766,17 @@ export function AbsensiScreen({ jenis }: AbsensiScreenProps) {
             <h3 className="mt-4 text-xl font-extrabold text-slate-900">
               {quizResult.correct ? "Jawaban Benar!" : "Jawaban Kurang Tepat"}
             </h3>
-            <p className="mt-1 text-sm text-slate-500">
-              {quizResult.correct
-                ? "Kerja bagus! Terus tingkatkan wawasan."
-                : "Tidak apa-apa, yang penting Anda tetap belajar."}
-            </p>
+            {quizResult.correct ? (
+              <p className="mt-1 text-sm text-slate-500">
+                Kerja bagus! Terus tingkatkan wawasan.
+              </p>
+            ) : (
+              !quizResult.pembahasan && (
+                <p className="mt-1 text-sm text-slate-500">
+                  Tidak apa-apa, yang penting Anda tetap belajar.
+                </p>
+              )
+            )}
             {!quizResult.correct && quizResult.correctLabel && (
               <div className="mt-3 rounded-xl bg-emerald-50 p-3 text-left text-xs">
                 <p className="font-bold text-emerald-800">

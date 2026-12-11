@@ -40,6 +40,28 @@ export async function getActiveQuiz() {
   return quizzes[randomIndex];
 }
 
+/**
+ * Pilih kuis aktif secara acak, aman ditampilkan ke karyawan
+ * (tanpa kunci jawaban). Mengembalikan null jika tidak ada kuis aktif.
+ */
+export async function getRandomActiveQuizSafe() {
+  const quiz = await getActiveQuiz();
+
+  if (!quiz) {
+    return null;
+  }
+
+  return {
+    id: quiz.id,
+    pertanyaan: quiz.pertanyaan,
+    opsiA: quiz.opsiA,
+    opsiB: quiz.opsiB,
+    opsiC: quiz.opsiC,
+    opsiD: quiz.opsiD,
+    status: quiz.status,
+  };
+}
+
 export async function getQuizById(id: string, includeAnswerKey = false) {
   const db = getDb();
   if (includeAnswerKey) {

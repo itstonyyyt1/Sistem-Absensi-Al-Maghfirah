@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authenticate, renderAuthError } from '@/lib/auth-middleware';
-import { getDb } from '@/lib/db';
+import { getRandomActiveQuizSafe } from '@/services/quiz.service';
 
 /**
  * GET /api/quizzes/random
@@ -15,25 +15,7 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const db = getDb();
-    const quiz = await db.quizzes.findFirst({
-      where: {
-        status: 'aktif',
-        deletedAt: null,
-      },
-      orderBy: {
-        createdAt: 'asc',
-      },
-      select: {
-        id: true,
-        pertanyaan: true,
-        opsiA: true,
-        opsiB: true,
-        opsiC: true,
-        opsiD: true,
-        // Don't include kunci (answer key)
-      },
-    });
+    const quiz = await getRandomActiveQuizSafe();
 
     if (!quiz) {
       return NextResponse.json({
