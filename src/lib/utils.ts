@@ -324,6 +324,78 @@ export function getCurrentDateInJakarta(): string {
 }
 
 /**
+ * Get holiday time status based on current Jakarta time
+ * @param tanggalMulai Holiday start date (UTC midnight instant)
+ * @param tanggalSelesai Holiday end date (UTC midnight instant)
+ * @returns 'Mendatang' | 'Berlangsung' | 'Selesai'
+ */
+export function getHolidayTimeStatus(
+  tanggalMulai: string | Date,
+  tanggalSelesai: string | Date
+): 'Mendatang' | 'Berlangsung' | 'Selesai' {
+  const now = new Date();
+  const { dayStart, dayEndExclusive } = getJakartaDayBounds(now);
+
+  const start = new Date(tanggalMulai).getTime();
+  const end = new Date(tanggalSelesai).getTime();
+
+  // Stored holiday dates are UTC-midnight instants of their calendar days
+  // (00:00 WIB). A holiday is still active while it covers the current
+  // Jakarta day: its end is on/after 00:00 WIB of today, and its start is
+  // before 00:00 WIB of tomorrow.
+  if (end < dayStart.getTime()) {
+    return 'Selesai';
+  }
+  if (start >= dayEndExclusive.getTime()) {
+    return 'Mendatang';
+  }
+  return 'Berlangsung';
+}
+
+/**
+ * Get the current calendar year in the Asia/Jakarta timezone (WIB),
+ * independent of the local timezone of the server (Vercel = UTC) or device.
+ * Uses Intl.DateTimeFormat with an explicit timeZone (same approach as
+ * getCurrentDateInJakarta) so server-rendered and client values agree.
+ * @param date instant to resolve; defaults to now
+ * @returns the WIB year as a number (e.g., 2026)
+ */
+export function getCurrentYearInJakarta(date: Date = new Date()): number {
+  const year = new Intl.DateTimeFormat("en-US", {
+    timeZone: JAKARTA_TIMEZONE,
+    year: "numeric",
+  })
+    .formatToParts(date)
+    .find((p) => p.type === "year")?.value;
+  const parsed = parseInt(year ?? "", 10);
+  // Defensive fallback to the proven UTC+7 shift (getJakartaDayStart pattern);
+  // unreachable on Node 20+ / browsers, which ship full ICU.
+  return isNaN(parsed)
+    ? new Date(date.getTime() + 7 * 60 * 60 * 1000).getUTCFullYear()
+    : parsed;
+}
+
+/**
+ * Report years offered by the admin report filters:
+ * All years from 2026 up to the current WIB year, newest first.
+ * Single source of truth for the year dropdowns in AdminScreens3.
+ * @param date instant to resolve; defaults to now
+ * @returns number list, e.g. [2030, 2029, 2028, 2027, 2026]
+ */
+export function getAvailableReportYears(date: Date = new Date()): number[] {
+  const currentYear = getCurrentYearInJakarta(date);
+
+  if (currentYear < 2026) {
+    return [];
+  }
+
+  return Array.from(
+    { length: currentYear - 2026 + 1 },
+    (_, index) => currentYear - index
+  );
+}
+
+/**
  * Get the day-of-week index (0 = Minggu, 1 = Senin, ... 6 = Sabtu) for a date
  * as observed in the Asia/Jakarta timezone, independent of the browser's local
  * timezone.
@@ -341,4 +413,25 @@ export function getDayIndexInJakarta(date?: string | Date | null): number {
   if (isNaN(d.getTime())) return -1;
   const jakarta = new Date(d.getTime() + 7 * 60 * 60 * 1000);
   return jakarta.getUTCDay();
+}
+
+/**
+ * Convert stored attendance date (17:00 UTC = 00:00 WIB of Jakarta day)
+ * to Jakarta date string (YYYY-MM-DD).
+ *
+ * Attendance records store `tanggal` as 17:00 UTC of the previous day,
+ * which represents 00:00 WIB (midnight) of the target Jakarta day.
+ * This function extracts the Jakarta calendar date as YYYY-MM-DD string.
+ * @param attendanceDate The stored attendance date (Date or ISO string)
+ * @returns Jakarta date string in YYYY-MM-DD format
+ */
+export function attendanceDateToJakartaString(attendanceDate: string | Date): string {
+  const d = typeof attendanceDate === "string" ? new Date(attendanceDate) : attendanceDate;
+  if (isNaN(d.getTime())) return "";
+  // Add 7 hours offset to get Jakarta time, then extract UTC date parts
+  const jakarta = new Date(d.getTime() + 7 * 60 * 60 * 1000);
+  const year = jakarta.getUTCFullYear();
+  const month = String(jakarta.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(jakarta.getUTCDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
 }

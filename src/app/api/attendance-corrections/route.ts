@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAttendanceCorrections, createAttendanceCorrection, createAdminAttendanceCorrection } from '@/services/attendance-correction.service';
+import { ZodError } from 'zod';
+import { getAttendanceCorrections, createAttendanceCorrection, createAdminAttendanceCorrection, AttendanceCorrectionError } from '@/services/attendance-correction.service';
 import { createAttendanceCorrectionSchema, createAdminAttendanceCorrectionSchema, attendanceCorrectionSearchParamsSchema } from '@/validations/attendance.validation';
 import { authenticate, renderAuthError } from '@/lib/auth-middleware';
 
@@ -75,7 +76,16 @@ export async function POST(request: NextRequest) {
     }, { status: 201 });
   } catch (error) {
     console.error('Error creating attendance correction:', error);
-    if (error instanceof Error && error.message.toLowerCase().includes('validation')) {
+    // Error service koreksi (libur rutin, dsb.) membawa statusCode +
+    // availableDates untuk ditampilkan form.
+    if (error instanceof AttendanceCorrectionError) {
+      const payload: Record<string, unknown> = { error: error.message };
+      if (error.availableDates.length > 0) {
+        payload.availableDates = error.availableDates;
+      }
+      return NextResponse.json(payload, { status: error.statusCode });
+    }
+    if (error instanceof ZodError || (error instanceof Error && error.message.toLowerCase().includes('validation'))) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
     return NextResponse.json({ error: error instanceof Error ? error.message : 'Terjadi kesalahan pada server' }, { status: 500 });

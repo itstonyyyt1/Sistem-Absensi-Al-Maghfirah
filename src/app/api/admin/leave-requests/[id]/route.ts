@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authenticate, renderAuthError } from '@/lib/auth-middleware';
-import { getLeaveRequestById, deleteLeaveRequest, updateLeaveRequestStatus } from '@/services/leave.service';
-import { updateLeaveRequestSchema } from '@/validations/leave.validation';
+import {
+  getLeaveRequestById,
+  deleteLeaveRequest,
+  updateLeaveRequestStatus,
+  cancelLeaveRequestApproval
+} from '@/services/leave.service';
+import { updateLeaveRequestSchema, cancelLeaveRequestSchema } from '@/validations/leave.validation';
 
 /**
  * GET /api/admin/leave-requests/[id]
@@ -105,6 +110,56 @@ export async function PUT(request: NextRequest) {
 }
 
 /**
+ * PATCH /api/admin/leave-requests/[id]
+ * Cancel a previously approved leave request (Admin only)
+ * Sets status to 'dibatalkan', restores cuti balance, writes audit log
+ */
+export async function PATCH(request: NextRequest) {
+  const authResult = await authenticate(request, ['admin']);
+
+  if (!authResult.isAuthenticated) {
+    return renderAuthError(authResult);
+  }
+
+  try {
+    const id = request.nextUrl.pathname.split('/').pop();
+
+    if (!id) {
+      return NextResponse.json(
+        { error: 'ID pengajuan tidak ditemukan' },
+        { status: 400 }
+      );
+    }
+
+    const body = await request.json();
+    const validatedInput = cancelLeaveRequestSchema.parse(body);
+
+    const leaveRequest = await cancelLeaveRequestApproval(
+      id,
+      authResult.user!.id,
+      validatedInput
+    );
+
+    return NextResponse.json({
+      message: 'Pengajuan cuti berhasil dibatalkan',
+      data: leaveRequest,
+    });
+  } catch (error: any) {
+    if (error.name === 'ZodError') {
+      return NextResponse.json(
+        { error: error.issues.map((e: any) => e.message).join(', ') },
+        { status: 400 }
+      );
+    }
+    console.error('Error cancelling leave request:', error);
+    return NextResponse.json(
+      { error: error.message || 'Gagal membatalkan pengajuan cuti' },
+      { status: 400 }
+    );
+  }
+}
+
+/**
  * DELETE /api/admin/leave-requests/[id]
  * Delete (soft delete) a leave request
  */
@@ -117,7 +172,7 @@ export async function DELETE(request: NextRequest) {
 
   try {
     const id = request.nextUrl.pathname.split('/').pop();
-    
+
     if (!id) {
       return NextResponse.json(
         { error: 'ID pengajuan tidak ditemukan' },

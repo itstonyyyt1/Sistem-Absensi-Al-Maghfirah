@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Home, LogOut, User, Lock, Settings, ChevronRight, ChevronDown } from "lucide-react";
+import { Home, LogOut, User, Lock, Settings, ChevronRight, ChevronDown, PanelLeftOpen, PanelLeftClose } from "lucide-react";
 import { MobileSidebarToggle } from "./Sidebar";
 import { getBreadcrumb, type Role, type ScreenId } from "./navigation";
 import { cn } from "@/lib/utils";
@@ -13,6 +13,8 @@ interface TopHeaderProps {
   userRole: string;
   fotoUrl: string | null;
   onOpenMobileSidebar: () => void;
+  navCollapsed: boolean;
+  onToggleNav: () => void;
   onNavigate: (screen: ScreenId) => void;
   onLogout: () => void;
 }
@@ -24,6 +26,8 @@ export function TopHeader({
   userRole,
   fotoUrl,
   onOpenMobileSidebar,
+  navCollapsed,
+  onToggleNav,
   onNavigate,
   onLogout,
 }: TopHeaderProps) {
@@ -109,6 +113,22 @@ export function TopHeader({
       <div className="flex items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
         <div className="flex items-center gap-3">
           <MobileSidebarToggle onClick={onOpenMobileSidebar} />
+          {/* Kontrol toggle sidebar untuk desktop. Selalu tersedia di header
+              agar pengguna bisa membuka kembali menu meski sidebar tersembunyi. */}
+          <button
+            type="button"
+            onClick={onToggleNav}
+            aria-label={navCollapsed ? "Tampilkan menu navigasi" : "Sembunyikan menu navigasi"}
+            aria-pressed={!navCollapsed}
+            title={navCollapsed ? "Tampilkan menu" : "Sembunyikan menu"}
+            className="hidden h-10 w-10 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 lg:flex"
+          >
+            {navCollapsed ? (
+              <PanelLeftOpen className="h-5 w-5" />
+            ) : (
+              <PanelLeftClose className="h-5 w-5" />
+            )}
+          </button>
           <nav className="hidden items-center gap-1.5 text-sm sm:flex">
             <Home className="h-4 w-4 text-blue-600" />
             <span className="text-slate-400">/</span>

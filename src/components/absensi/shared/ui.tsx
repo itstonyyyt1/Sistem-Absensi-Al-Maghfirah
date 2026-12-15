@@ -88,7 +88,7 @@ export function CardBody({
 
 /* KPI Card */
 
-export type KpiTone = "green" | "blue" | "amber" | "red" | "teal" | "slate";
+export type KpiTone = "green" | "blue" | "amber" | "red" | "teal" | "violet" | "slate";
 
 export function KpiCard({
   label,
@@ -140,6 +140,11 @@ export function KpiCard({
       tile: "bg-slate-100",
       icon: "text-slate-600",
       ring: "border-slate-200",
+    },
+    violet: {
+      tile: "bg-violet-100",
+      icon: "text-violet-600",
+      ring: "border-violet-200 bg-violet-50/40",
     },
   };
   const t = toneMap[tone];
@@ -198,9 +203,13 @@ export type StatusType =
   | "lembur"
   | "libur"
   | "libur-rutin"
+  | "perjalanan-dinas"
+  | "disetujui"
+  | "ditolak"
   | "pending"
   | "approved"
   | "rejected"
+  | "dibatalkan"
   | "aktif"
   | "tidak_aktif";
 
@@ -221,9 +230,16 @@ export function StatusBadge({ status }: { status: StatusType }) {
     },
     libur: { label: "Libur", cls: "bg-slate-100 text-slate-600" },
     "libur-rutin": { label: "Libur Rutin", cls: "bg-amber-100 text-amber-700" },
+    "perjalanan-dinas": {
+      label: "Perjalanan Dinas",
+      cls: "bg-violet-100 text-violet-700",
+    },
+    disetujui: { label: "Disetujui", cls: "bg-emerald-100 text-emerald-700" },
+    ditolak: { label: "Ditolak", cls: "bg-rose-100 text-rose-700" },
     pending: { label: "Menunggu", cls: "bg-blue-100 text-blue-700" },
     approved: { label: "Disetujui", cls: "bg-emerald-100 text-emerald-700" },
     rejected: { label: "Ditolak", cls: "bg-rose-100 text-rose-700" },
+    dibatalkan: { label: "Dibatalkan", cls: "bg-amber-100 text-amber-700" },
     aktif: { label: "Aktif", cls: "bg-emerald-100 text-emerald-700" },
     tidak_aktif: { label: "Nonaktif", cls: "bg-slate-100 text-slate-600" },
   };

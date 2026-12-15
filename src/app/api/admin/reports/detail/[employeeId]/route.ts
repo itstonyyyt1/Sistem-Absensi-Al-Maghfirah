@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authenticate, renderAuthError } from '@/lib/auth-middleware';
-import { getAttendanceDetailByEmployee, getActiveEmployees } from '@/services/report.service';
+import { getAttendanceDetailByEmployee, getAttendanceDetailByEmployeeYear, getActiveEmployees } from '@/services/report.service';
 import { backfillLeaveAttendanceThrottled } from '@/services/leave.service';
 
 interface DetailLaporanRow {
@@ -40,8 +40,9 @@ export async function GET(request: NextRequest) {
 
     const bulan = parseInt(url.searchParams.get('bulan') || '11');
     const tahun = parseInt(url.searchParams.get('tahun') || new Date().getFullYear().toString());
+    const periode = (url.searchParams.get('periode') || 'bulanan') as 'bulanan' | 'tahunan';
 
-    if (bulan < 1 || bulan > 12) {
+    if (periode === 'bulanan' && (bulan < 1 || bulan > 12)) {
       return NextResponse.json(
         { error: 'Bulan harus antara 1 dan 12' },
         { status: 400 }
@@ -51,21 +52,26 @@ export async function GET(request: NextRequest) {
     // Heal missing per-day leave attendance for already-approved requests.
     await backfillLeaveAttendanceThrottled();
 
-    const data: DetailLaporanRow[] = await getAttendanceDetailByEmployee(employeeId, bulan, tahun);
+    const data: DetailLaporanRow[] = periode === 'tahunan'
+      ? await getAttendanceDetailByEmployeeYear(employeeId, tahun)
+      : await getAttendanceDetailByEmployee(employeeId, bulan, tahun);
     const employees = await getActiveEmployees();
     const employee = employees.find(e => e.id === employeeId);
 
     return NextResponse.json({
       data,
-      totalHari: new Date(Date.UTC(tahun, bulan, 0)).getUTCDate(),
+      totalHari: periode === 'tahunan'
+        ? Math.round((new Date(Date.UTC(tahun + 1, 0, 0)).getTime() - new Date(Date.UTC(tahun, 0, 0)).getTime()) / 86400000)
+        : new Date(Date.UTC(tahun, bulan, 0)).getUTCDate(),
       karyawan: {
         id: employee?.id || employeeId,
         nama: employee?.nama || 'Tidak ditemukan',
         nip: employee?.nip || '',
         jabatan: employee?.jabatan || '',
       },
-      bulan,
+      bulan: periode === 'tahunan' ? undefined : bulan,
       tahun,
+      periode,
     });
   } catch (error) {
     console.error('Error fetching detail report:', error);

@@ -190,6 +190,7 @@ export interface LaporanRow {
   lembur: number;
   libur?: number;
   liburRutin?: number;
+  perjalananDinas?: number;
 }
 
 export const LAPORAN_LIST: LaporanRow[] = [

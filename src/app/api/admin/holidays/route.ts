@@ -6,7 +6,7 @@ import {
 } from '@/validations/holiday.validation';
 import {
   getAllHolidays as getAllHolidaysService,
-  createHoliday as createHolidayService,
+  createHolidayWithAudit,
   getHolidayStats,
 } from '@/services/holiday.service';
 
@@ -87,7 +87,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const holiday = await createHolidayService(validated.data);
+    const holiday = await createHolidayWithAudit(validated.data, authResult.user!.id);
 
     return NextResponse.json(holiday, { status: 201 });
   } catch (error) {

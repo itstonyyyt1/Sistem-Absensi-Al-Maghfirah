@@ -19,6 +19,7 @@ import {
   AlertTriangle,
   TriangleAlert,
   Timer,
+  Briefcase,
 } from "lucide-react";
 import {
   Card,
@@ -48,6 +49,7 @@ interface LeaveStats {
   pending: number;
   approved: number;
   rejected: number;
+  dibatalkan: number;
   byJenis: {
     izin: number;
     sakit: number;
@@ -110,6 +112,7 @@ export function DashboardAdmin({
     sakit: number;
     cuti: number;
     tepatWaktu: number;
+    pendingPerjalananDinas: number;
   }>({
     totalKaryawan: 0,
     hadir: 0,
@@ -119,6 +122,7 @@ export function DashboardAdmin({
     sakit: 0,
     cuti: 0,
     tepatWaktu: 0,
+    pendingPerjalananDinas: 0,
   });
   const [leaveStats, setLeaveStats] = React.useState<LeaveStats | null>(null);
   const [pendingPengajuan, setPendingPengajuan] = React.useState<PengajuanRow[]>([]);
@@ -185,6 +189,7 @@ export function DashboardAdmin({
           sakit: stats.sakit || 0,
           cuti: stats.cuti || 0,
           tepatWaktu: stats.tepatWaktu || 0,
+          pendingPerjalananDinas: 0, // Diupdate terpisah saat data pengajuan dimuat
         });
 
         // Set list of absent employees
@@ -227,6 +232,19 @@ export function DashboardAdmin({
         if (leaveResponse.ok) {
           const leaveData = await leaveResponse.json() as { data: LeaveStats };
           setLeaveStats(leaveData.data ?? null);
+        }
+
+        // Fetch pending perjalanan dinas count
+        const perjalananResponse = await fetch('/api/admin/perjalanan-dinas?status=pending&limit=1', {
+          method: 'GET',
+          credentials: 'include',
+        });
+
+        if (perjalananResponse.ok) {
+          const perjalananData = await perjalananResponse.json() as { total: number };
+          setKpiStats(prev => ({ ...prev, pendingPerjalananDinas: perjalananData.total || 0 }));
+        } else {
+          console.error('Error fetching pending perjalanan dinas count');
         }
 
         // Fetch latest pengajuan (pengajuan terbaru, semua status - sesuai halaman Persetujuan Pengajuan)
@@ -338,16 +356,17 @@ export function DashboardAdmin({
           <KpiCard label="Terlambat" value={kpiStats.terlambat} icon={Clock} tone="amber" />
         </div>
 
-        {/* KPI cards — Row 2: leave requests + Tidak Hadir */}
+        {/* KPI cards — Row 2: leave requests + Pengajuan Perjalanan Dinas */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
           {leaveStats && (
             <>
               <KpiCard label="Pengajuan Izin" value={leaveStats.byJenis.izin} icon={FileText} tone="blue" />
               <KpiCard label="Pengajuan Sakit" value={leaveStats.byJenis.sakit} icon={Cross} tone="green" />
               <KpiCard label="Pengajuan Cuti" value={leaveStats.byJenis.cuti} icon={TriangleAlert} tone="blue" />
+              <KpiCard label="Dibatalkan" value={leaveStats.dibatalkan} icon={AlertTriangle} tone="amber" />
             </>
           )}
-          <KpiCard label="Tidak Hadir" value={kpiStats.tidakHadir} icon={XCircle} tone="red" />
+          <KpiCard label="Pengajuan Perjalanan Dinas" value={kpiStats.pendingPerjalananDinas} icon={Briefcase} tone="violet" />
         </div>
       </div>
 

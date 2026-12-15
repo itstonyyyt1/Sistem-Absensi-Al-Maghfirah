@@ -7,6 +7,12 @@ import { TopHeader } from "./TopHeader";
 import { PageFooter } from "./shared/ui";
 import type { Role, ScreenId } from "./navigation";
 
+// Kunci penyimpanan kondisi sidebar per role, agar pilihan pengguna Admin
+// dan Karyawan tidak bercampur.
+function navCollapsedKey(role: Role) {
+  return `absensi:nav-collapsed:${role}`;
+}
+
 interface AppShellProps {
   role: Role;
   activeScreen: ScreenId;
@@ -38,6 +44,27 @@ export function AppShell({
 }: AppShellProps) {
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = React.useState(false);
+  // Kondisi sidebar desktop disembunyikan, dipertahankan per role agar
+  // konsisten saat pindah halaman dan setelah refresh.
+  const [navCollapsed, setNavCollapsed] = React.useState(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return window.localStorage.getItem(navCollapsedKey(role)) === "1";
+    } catch {
+      // Penyimpanan tidak tersedia (mis. mode privat) — mulai dari kondisi
+      // terbuka; kondisi tetap hidup selama sesi.
+      return false;
+    }
+  });
+
+  React.useEffect(() => {
+    try {
+      window.localStorage.setItem(navCollapsedKey(role), navCollapsed ? "1" : "0");
+    } catch {
+      // Penyimpanan tidak tersedia (mis. mode privat) — kondisi tetap hidup
+      // selama sesi.
+    }
+  }, [navCollapsed, role]);
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-slate-100">
@@ -96,6 +123,8 @@ export function AppShell({
           onNavigate={onNavigate}
           mobileOpen={mobileOpen}
           setMobileOpen={setMobileOpen}
+          navCollapsed={navCollapsed}
+          onToggleNav={() => setNavCollapsed((v) => !v)}
         />
 
         <div className="flex min-w-0 flex-1 flex-col">
@@ -106,6 +135,8 @@ export function AppShell({
             userRole={userRoleLabel}
             fotoUrl={fotoUrl}
             onOpenMobileSidebar={() => setMobileOpen(true)}
+            navCollapsed={navCollapsed}
+            onToggleNav={() => setNavCollapsed((v) => !v)}
             onNavigate={(screen) => onNavigate(screen)}
             onLogout={() => setShowLogoutConfirm(true)}
           />

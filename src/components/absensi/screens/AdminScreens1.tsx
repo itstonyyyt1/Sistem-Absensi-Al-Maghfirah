@@ -21,6 +21,7 @@ import {
   Briefcase,
   CalendarDays,
   AlertTriangle,
+  ExternalLink,
 } from "lucide-react";
 import {
   Card,
@@ -35,9 +36,10 @@ import {
   type StatusType,
 } from "../shared/ui";
 import { Field, TextInput, TextArea, SelectInput, Dash } from "../shared/form";
+import type { LeaveRequestListItem } from "@/validations/leave.validation";
 import { Modal } from "./AbsensiScreen";
 import { PENGAJUAN_LIST } from "../shared/data";
-import { cn, formatTimeInJakarta } from "@/lib/utils";
+import { cn, formatTimeInJakarta, getCurrentDateInJakarta, getDayIndexInJakarta, getJakartaDayBounds } from "@/lib/utils";
 
 interface MonitoringData {
   id: string;
@@ -77,31 +79,32 @@ export function MonitoringAbsensi() {
   const [error, setError] = React.useState<string | null>(null);
 
   // Fetch data from API
-  React.useEffect(() => {
-    const fetchData = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const params = new URLSearchParams();
-        params.append('tanggal', selectedDate);
-        if (statusFilter && statusFilter !== 'all') params.append('status', statusFilter);
+  const fetchData = React.useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams();
+      params.append('tanggal', selectedDate);
+      if (statusFilter && statusFilter !== 'all') params.append('status', statusFilter);
 
-        const response = await fetch(`/api/admin/monitoring?${params.toString()}`, {
-          credentials: 'include',
-        });
-        if (!response.ok) {
-          throw new Error('Gagal mengambil data monitoring');
-        }
-        const data = await response.json() as { data: MonitoringData[] };
-        setMonitoringData(data.data || []);
-      } catch (err: any) {
-        setError(err.message || 'Gagal memuat data');
-      } finally {
-        setLoading(false);
+      const response = await fetch(`/api/admin/monitoring?${params.toString()}`, {
+        credentials: 'include',
+      });
+      if (!response.ok) {
+        throw new Error('Gagal mengambil data monitoring');
       }
-    };
-    fetchData();
+      const data = await response.json() as { data: MonitoringData[] };
+      setMonitoringData(data.data || []);
+    } catch (err: any) {
+      setError(err.message || 'Gagal memuat data');
+    } finally {
+      setLoading(false);
+    }
   }, [selectedDate, statusFilter]);
+
+  React.useEffect(() => {
+    fetchData();
+  }, [fetchData]);
 
   // Calculate stats from actual data
   const stats = [
@@ -175,7 +178,7 @@ export function MonitoringAbsensi() {
                 ]}
               />
             </div>
-            <BlueButton icon={Search} onClick={() => {}} disabled={loading}>
+            <BlueButton icon={Search} onClick={fetchData} disabled={loading}>
               {loading ? "Memuat..." : "Tampilkan"}
             </BlueButton>
           </div>
@@ -269,42 +272,19 @@ export function MonitoringAbsensi() {
 
 /* =============== Persetujuan Pengajuan =============== */
 
-interface LeaveRequestRow {
-  id: string;
-  employeeId: string;
-  employee?: {
-    id: string;
-    name: string;
-    nip: string;
-    jabatan: string;
-    sisaCuti: number;
-  };
-  jenis: "izin" | "sakit" | "cuti";
-  tanggalMulai: string;
-  tanggalSelesai: string;
-  durasiHari: number;
-  alasan: string;
-  lampiranUrl?: string | null;
-  status: "pending" | "approved" | "rejected";
-  catatanAdmin?: string | null;
-  alasanPenolakan?: string | null;
-  approvedAt?: string | null;
-  approvedById?: string | null;
-  approvedBy?: {
-    id: string;
-    name: string;
-  } | null;
-  createdAt: string;
-  updatedAt: string;
-}
+/* Baris terpadu: cuti/izin/sakit ATAU perjalanan dinas, keduanya
+   di-merge server-side oleh /api/admin/leave-requests. */
+type UnifiedRequestRow = LeaveRequestListItem;
 
 export function PersetujuanPengajuan() {
-  const [requests, setRequests] = React.useState<LeaveRequestRow[]>([]);
+  const [requests, setRequests] = React.useState<UnifiedRequestRow[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [showApprove, setShowApprove] = React.useState(false);
   const [showReject, setShowReject] = React.useState(false);
+  const [showCancel, setShowCancel] = React.useState(false);
   const [rejectNote, setRejectNote] = React.useState("");
+  const [cancelReason, setCancelReason] = React.useState("");
   const [actionLoading, setActionLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [jenisFilter, setJenisFilter] = React.useState<string>("all");
@@ -315,7 +295,7 @@ export function PersetujuanPengajuan() {
 
   const selected = requests.find((r) => r.id === selectedId);
 
-  // Fetch leave requests
+  // Fetch unified requests (cuti/izin/sakit + perjalanan dinas)
   React.useEffect(() => {
     const fetchRequests = async () => {
       setLoading(true);
@@ -331,8 +311,8 @@ export function PersetujuanPengajuan() {
           credentials: 'include',
         });
         if (!response.ok) throw new Error("Gagal mengambil data pengajuan");
-        
-        const data = await response.json() as { data: LeaveRequestRow[]; totalPages: number; total: number };
+
+        const data = await response.json() as { data: UnifiedRequestRow[]; totalPages: number; total: number };
         setRequests(data.data);
         setTotalPages(data.totalPages);
         setTotal(data.total);
@@ -345,22 +325,34 @@ export function PersetujuanPengajuan() {
     fetchRequests();
   }, [jenisFilter, page, refreshTick]);
 
-  // Calculate stats from actual data (all requests, not just pending)
+  // Calculate stats from actual data (unified, all request types)
   const pendingCount = requests.filter(r => r.status === "pending").length;
-  const approvedCount = requests.filter(r => r.status === "approved").length;
-  const rejectedCount = requests.filter(r => r.status === "rejected").length;
+  const approvedCount = requests.filter(r => r.status === "approved" || r.status === "disetujui").length;
+  const rejectedCount = requests.filter(r => r.status === "rejected" || r.status === "ditolak").length;
+
+  const isTravel = selected?.jenis === "perjalanan-dinas";
 
   const handleApprove = async () => {
     if (!selectedId) return;
     setActionLoading(true);
     setError(null);
+    const target = selected;
+    const isTravelRow = target?.jenis === "perjalanan-dinas";
     try {
-      const response = await fetch(`/api/admin/leave-requests/${selectedId}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        credentials: 'include',
-        body: JSON.stringify({ status: "approved", catatanAdmin: "Disetujui" }),
-      });
+      const response = await fetch(
+        isTravelRow
+          ? `/api/admin/perjalanan-dinas/${selectedId}`
+          : `/api/admin/leave-requests/${selectedId}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          credentials: 'include',
+          body: JSON.stringify({
+            status: isTravelRow ? "disetujui" : "approved",
+            catatanAdmin: "Disetujui",
+          }),
+        },
+      );
       if (!response.ok) {
         const err = await response.json() as { error?: string };
         throw new Error(err.error || "Gagal menyetujui");
@@ -371,7 +363,7 @@ export function PersetujuanPengajuan() {
       setRequests(prev =>
         prev.map(r =>
           r.id === selectedId
-            ? { ...r, status: "approved" as const, catatanAdmin: "Disetujui", approvedAt: now, updatedAt: now }
+            ? { ...r, status: (isTravelRow ? "disetujui" : "approved") as string, catatanAdmin: "Disetujui", approvedAt: now as any, updatedAt: now as any }
             : r,
         ),
       );
@@ -388,17 +380,29 @@ export function PersetujuanPengajuan() {
     if (!selectedId) return;
     setActionLoading(true);
     setError(null);
+    const target = selected;
+    const isTravelRow = target?.jenis === "perjalanan-dinas";
     try {
-      const response = await fetch(`/api/admin/leave-requests/${selectedId}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        credentials: 'include',
-        body: JSON.stringify({
-          status: "rejected",
-          alasanPenolakan: rejectNote || "Ditolak",
-          catatanAdmin: `Penolakan: ${rejectNote || "Ditolak"}`
-        }),
-      });
+      const alasanFinal = rejectNote || "Ditolak";
+      const response = await fetch(
+        isTravelRow
+          ? `/api/admin/perjalanan-dinas/${selectedId}`
+          : `/api/admin/leave-requests/${selectedId}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          credentials: 'include',
+          body: JSON.stringify({
+            status: isTravelRow ? "ditolak" : "rejected",
+            // For travel: send alasanPenolakan as the structured rejection reason; leave catatanAdmin blank
+            // For leave: the DB only has catatanAdmin; store the plain rejection reason there
+            // (no "Penolakan:" prefix — the UI already shows it under the "Alasan Penolakan" heading)
+            ...(isTravelRow
+              ? { alasanPenolakan: alasanFinal, catatanAdmin: "" }
+              : { catatanAdmin: alasanFinal }),
+          }),
+        },
+      );
       if (!response.ok) {
         const err = await response.json() as { error?: string };
         throw new Error(err.error || "Gagal menolak");
@@ -406,11 +410,17 @@ export function PersetujuanPengajuan() {
       setShowReject(false);
       // Update status pengajuan secara langsung tanpa menunggu refresh
       const now = new Date().toISOString();
-      const alasanFinal = rejectNote || "Ditolak";
       setRequests(prev =>
         prev.map(r =>
           r.id === selectedId
-            ? { ...r, status: "rejected" as const, alasanPenolakan: alasanFinal, catatanAdmin: `Penolakan: ${alasanFinal}`, updatedAt: now }
+            ? {
+                ...r,
+                status: (isTravelRow ? "ditolak" : "rejected") as string,
+                ...(isTravelRow
+                  ? { alasanPenolakan: alasanFinal, catatanAdmin: "" }
+                  : { catatanAdmin: alasanFinal }),
+                updatedAt: now as any,
+              }
             : r,
         ),
       );
@@ -424,7 +434,59 @@ export function PersetujuanPengajuan() {
     }
   };
 
-  const formatDate = (dateString: string) => {
+  const handleCancel = async () => {
+    if (!selectedId) return;
+    setActionLoading(true);
+    setError(null);
+    const target = selected;
+    const isTravelRow = target?.jenis === "perjalanan-dinas";
+    try {
+      const response = await fetch(
+        isTravelRow
+          ? `/api/admin/perjalanan-dinas/${selectedId}`
+          : `/api/admin/leave-requests/${selectedId}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          credentials: 'include',
+          body: JSON.stringify({
+            status: "dibatalkan",
+            alasanPembatalan: cancelReason,
+          }),
+        },
+      );
+      if (!response.ok) {
+        const err = await response.json() as { error?: string };
+        throw new Error(err.error || "Gagal membatalkan persetujuan");
+      }
+      setShowCancel(false);
+      // Update status pengajuan secara langsung tanpa menunggu refresh
+      const now = new Date();
+      setRequests(prev =>
+        prev.map(r =>
+          r.id === selectedId
+            ? {
+                ...r,
+                status: "dibatalkan" as string,
+                alasanPembatalan: cancelReason,
+                dibatalkanOleh: "Admin", // Will be refreshed from server
+                dibatalkanPada: now,
+                updatedAt: now,
+              }
+            : r,
+        ),
+      );
+      setCancelReason("");
+      // Ambil ulang data terbaru dari server
+      setRefreshTick(t => t + 1);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const formatDate = (dateString: string | Date) => {
     return new Date(dateString).toLocaleDateString("id-ID", {
       day: "2-digit",
       month: "short",
@@ -432,7 +494,7 @@ export function PersetujuanPengajuan() {
     });
   };
 
-  const formatDateTime = (dateString: string) => {
+  const formatDateTime = (dateString: string | Date) => {
     return new Date(dateString).toLocaleString("id-ID", {
       day: "2-digit",
       month: "short",
@@ -494,11 +556,15 @@ export function PersetujuanPengajuan() {
               <CheckCircle2 className="h-9 w-9 text-emerald-600" />
             </div>
             <h3 className="mt-4 text-xl font-extrabold text-slate-900">
-              Setujui Pengajuan?
+              Setujui {isTravel ? "Perjalanan Dinas" : "Pengajuan"}?
             </h3>
             <p className="mt-1 text-sm text-slate-500">
-              Pengajuan {selected.jenis} oleh {selected.employee?.name} akan disetujui dan
-              tercatat di kehadiran.
+              {isTravel ? (
+                <>Pengajuan perjalanan dinas ke {selected.tujuan} oleh {selected.employee?.name} akan disetujui. Hari kerja dalam periode akan ditandai sebagai perjalanan dinas di absensi.</>
+              ) : (
+                <>Pengajuan {selected.jenis} oleh {selected.employee?.name} akan disetujui dan
+                tercatat di kehadiran.</>
+              )}
             </p>
             <div className="mt-5 flex gap-2">
               <button
@@ -528,7 +594,7 @@ export function PersetujuanPengajuan() {
                 <X className="h-5 w-5" />
               </div>
               <h3 className="text-lg font-extrabold text-slate-900">
-                Tolak Pengajuan
+                Tolak {isTravel ? "Perjalanan Dinas" : "Pengajuan"}
               </h3>
             </div>
             <Field label="Alasan Penolakan" required hint="Maks. 500 karakter">
@@ -553,6 +619,63 @@ export function PersetujuanPengajuan() {
                 className="flex-1 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-rose-700 disabled:opacity-50"
               >
                 {actionLoading ? "Memproses..." : "Tolak Pengajuan"}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {showCancel && selected && (
+        <Modal onClose={() => setShowCancel(false)}>
+          <div>
+            <div className="mb-3 flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-100 text-amber-600">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <h3 className="text-lg font-extrabold text-slate-900">
+                Batalkan Persetujuan {isTravel ? "Perjalanan Dinas" : "Pengajuan"}
+              </h3>
+            </div>
+            <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200">
+              <p className="text-sm font-semibold text-amber-900">⚠️ Peringatan</p>
+              <p className="mt-1 text-sm text-amber-800">
+                {isTravel ? (
+                  <>
+                    Pembatalan persetujuan perjalanan dinas akan menghapus status perjalanan dinas dari absensi karyawan pada tanggal pembatalan ke depan.
+                    Karyawan <strong>harus melakukan check-in/check-out</strong> pada hari kerja mulai tanggal pembatalan.
+                    Hari-hari sebelum tanggal pembatalan tetap terhitung sebagai perjalanan dinas.
+                  </>
+                ) : (
+                  <>
+                    Pembatalan persetujuan pengajuan {selected.jenis} akan mengembalikan kewajiban absensi karyawan pada tanggal pembatalan ke depan.
+                    Jika jenisnya <strong>Cuti</strong>, sisa kuota cuti karyawan akan <strong>dipulihkan sepenuhnya</strong> ke sebelum disetujui.
+                    Hari-hari sebelum tanggal pembatalan tetap terhitung sebagai {selected.jenis}.
+                  </>
+                )}
+              </p>
+            </div>
+            <Field label="Alasan Pembatalan" required hint="Maks. 500 karakter">
+              <TextArea
+                rows={4}
+                placeholder="Jelaskan alasan pembatalan persetujuan..."
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+              />
+            </Field>
+            <div className="mt-4 flex gap-2">
+              <button
+                onClick={() => setShowCancel(false)}
+                disabled={actionLoading}
+                className="flex-1 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-600 disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                onClick={handleCancel}
+                disabled={actionLoading || !cancelReason.trim()}
+                className="flex-1 rounded-xl bg-amber-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+              >
+                {actionLoading ? "Memproses..." : "Ya, Batalkan Persetujuan"}
               </button>
             </div>
           </div>
@@ -587,6 +710,7 @@ export function PersetujuanPengajuan() {
                   { value: "izin", label: "Izin" },
                   { value: "sakit", label: "Sakit" },
                   { value: "cuti", label: "Cuti" },
+                  { value: "perjalanan-dinas", label: "Perjalanan Dinas" },
                 ]}
               />
             }
@@ -614,13 +738,17 @@ export function PersetujuanPengajuan() {
                           ? "bg-amber-100 text-amber-700"
                           : request.jenis === "sakit"
                             ? "bg-sky-100 text-sky-700"
-                            : "bg-blue-100 text-blue-700",
+                            : request.jenis === "perjalanan-dinas"
+                              ? "bg-violet-100 text-violet-700"
+                              : "bg-blue-100 text-blue-700",
                       )}
                     >
                       {request.jenis === "izin" ? (
                         <ClipboardCheck className="h-4 w-4" />
                       ) : request.jenis === "sakit" ? (
                         <FileText className="h-4 w-4" />
+                      ) : request.jenis === "perjalanan-dinas" ? (
+                        <MapPin className="h-4 w-4" />
                       ) : (
                         <Briefcase className="h-4 w-4" />
                       )}
@@ -630,10 +758,17 @@ export function PersetujuanPengajuan() {
                         {request.employee?.name || "--"}
                       </p>
                       <p className="truncate text-xs text-slate-500">
-                        Pengajuan {request.jenis} &middot; {formatDate(request.tanggalMulai)}
+                        {request.jenis === "perjalanan-dinas" ? (
+                          <>
+                            Perjalanan Dinas ke {request.tujuan || "-"} &middot;{" "}
+                            {formatDate(request.tanggalMulai)}
+                          </>
+                        ) : (
+                          <>Pengajuan {request.jenis} &middot; {formatDate(request.tanggalMulai)}</>
+                        )}
                       </p>
                     </div>
-                    <StatusBadge status={request.status} />
+                    <StatusBadge status={request.status as StatusType} />
                   </button>
                 ))
               )}
@@ -686,6 +821,12 @@ export function PersetujuanPengajuan() {
                 <div className="border-t border-slate-100" />
                 <InfoRow label="Jenis" value={<span className="capitalize">{selected.jenis}</span>} icon={ClipboardCheck} />
                 <div className="border-t border-slate-100" />
+                {isTravel && (
+                  <>
+                    <InfoRow label="Tujuan" value={selected.tujuan || "-"} icon={MapPin} />
+                    <div className="border-t border-slate-100" />
+                  </>
+                )}
                 <InfoRow label="Periode" value={`${formatDate(selected.tanggalMulai)} - ${formatDate(selected.tanggalSelesai)}`} icon={CalendarDays} />
                 <div className="border-t border-slate-100" />
                 <InfoRow label="Durasi" value={`${selected.durasiHari} hari kerja`} icon={Clock} />
@@ -702,24 +843,63 @@ export function PersetujuanPengajuan() {
                   <p className="text-xs font-bold text-slate-600">Alasan</p>
                   <p className="mt-1 text-sm text-slate-700">{selected.alasan}</p>
                 </div>
-                {selected.status === "rejected" && selected.alasanPenolakan && (
-                  <div className="rounded-xl bg-rose-50 p-3">
-                    <p className="text-xs font-bold text-rose-700">Alasan Penolakan</p>
-                    <p className="mt-1 text-sm text-rose-800">{selected.alasanPenolakan}</p>
-                  </div>
-                )}
-                {selected.status === "approved" && selected.catatanAdmin && (
-                  <div className="rounded-xl bg-emerald-50 p-3">
-                    <p className="text-xs font-bold text-emerald-700">Catatan Admin</p>
-                    <p className="mt-1 text-sm text-emerald-800">{selected.catatanAdmin}</p>
-                  </div>
-                )}
-                {selected.jenis === "sakit" && selected.lampiranUrl && (
-                  <div className="rounded-xl border border-slate-200 p-3">
-                    <FileText className="mx-auto h-5 w-5 text-slate-400" />
-                    <p className="mt-1 text-xs font-bold text-slate-600">Lampiran: {selected.lampiranUrl}</p>
-                  </div>
-                )}
+                {(() => {
+                  // Single unified admin note block:
+                  // - For rejected/ditolak: show rejection reason from alasanPenolakan (travel) or catatanAdmin (leave)
+                  // - For approved/disetujui: show catatanAdmin ("Disetujui" or custom note)
+                  // - For other statuses: don't show
+                  if (selected.status === "rejected" || selected.status === "ditolak") {
+                    const rawReason = selected.jenis === "perjalanan-dinas"
+                      ? selected.alasanPenolakan
+                      : selected.catatanAdmin;
+                    // Normalisasi data lama: baris cuti/izin yang ditolak sebelum perbaikan
+                    // menyimpan alasannya di catatanAdmin dengan prefix "Penolakan: " —
+                    // buang prefix-nya karena heading di atas sudah "Alasan Penolakan".
+                    const reason = (rawReason || "").replace(/^Penolakan:\s*/i, "");
+                    if (reason) {
+                      return (
+                        <div className="rounded-xl bg-rose-50 p-3">
+                          <p className="text-xs font-bold text-rose-700">Alasan Penolakan</p>
+                          <p className="mt-1 text-sm text-rose-800">{reason}</p>
+                        </div>
+                      );
+                    }
+                  } else if (selected.status === "approved" || selected.status === "disetujui") {
+                    if (selected.catatanAdmin) {
+                      return (
+                        <div className="rounded-xl bg-emerald-50 p-3">
+                          <p className="text-xs font-bold text-emerald-700">Catatan Admin</p>
+                          <p className="mt-1 text-sm text-emerald-800">{selected.catatanAdmin}</p>
+                        </div>
+                      );
+                    }
+                  }
+                  return null;
+                })()}
+                {(() => {
+                  if (!selected.lampiranUrl) return null;
+                  const isLegacyBlob = selected.lampiranUrl.startsWith('blob:');
+                  const downloadUrl = isLegacyBlob ? null : selected.lampiranUrl;
+                  const label = selected.jenis === "sakit" ? "Lampiran Surat Dokter" : "Lampiran Dokumen Perjalanan Dinas";
+                  return (
+                    <div className="rounded-xl border border-slate-200 p-3">
+                      <FileText className="mx-auto h-5 w-5 text-slate-400" />
+                      {downloadUrl ? (
+                        <a
+                          href={downloadUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mt-1 flex items-center justify-center gap-1.5 text-xs font-medium text-blue-600 hover:underline"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                          <span>Lihat {label}</span>
+                        </a>
+                      ) : (
+                        <p className="mt-1 text-xs text-slate-400 italic">Lampiran tidak tersedia (data lama)</p>
+                      )}
+                    </div>
+                  );
+                })()}
                 {selected.status === "pending" && (
                   <div className="flex gap-2 pt-2">
                     <button
@@ -738,6 +918,17 @@ export function PersetujuanPengajuan() {
                     </button>
                   </div>
                 )}
+                {(selected.status === "approved" || selected.status === "disetujui") && (
+                  <div className="flex gap-2 pt-2">
+                    <button
+                      onClick={() => setShowCancel(true)}
+                      disabled={actionLoading}
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-3 py-2.5 text-sm font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+                    >
+                      <AlertTriangle className="h-4 w-4" /> Batalkan Persetujuan
+                    </button>
+                  </div>
+                )}
               </>
             ) : (
               <div className="py-8 text-center text-slate-500">
@@ -747,6 +938,7 @@ export function PersetujuanPengajuan() {
           </CardBody>
         </Card>
       </div>
+
     </div>
   );
 }
@@ -763,12 +955,19 @@ export function KoreksiAbsensi() {
   });
   const [selectedEmployeeId, setSelectedEmployeeId] = React.useState("");
   const [selectedEmployeeJabatan, setSelectedEmployeeJabatan] = React.useState("");
-  const [tanggalAbsen, setTanggalAbsen] = React.useState(new Date().toISOString().split('T')[0]);
+  const [tanggalAbsen, setTanggalAbsen] = React.useState(getCurrentDateInJakarta());
   const [alasanKoreksi, setAlasanKoreksi] = React.useState("");
   const [employees, setEmployees] = React.useState<Array<{id: string; name: string; nip: string; jabatan: string}>>([]);
   const [isLoadingEmployees, setIsLoadingEmployees] = React.useState(true);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [errorMessage, setErrorMessage] = React.useState("");
+  const [availableDates, setAvailableDates] = React.useState<string[]>([]);
+  const [routineHolidayDays, setRoutineHolidayDays] = React.useState<string[]>([]);
+  const [specificHolidays, setSpecificHolidays] = React.useState<
+    Array<{ nama: string; tanggalMulai: string; tanggalSelesai: string; jenis: string }>
+  >([]);
+  const [isLoadingAvailableDates, setIsLoadingAvailableDates] = React.useState(false);
+  const [correctionErrorDates, setCorrectionErrorDates] = React.useState<string[] | null>(null);
 
   // Load employees on component mount
   React.useEffect(() => {
@@ -798,6 +997,76 @@ export function KoreksiAbsensi() {
     }
   }, [selectedEmployeeId, employees]);
 
+  // Muat tanggal yang punya data absensi untuk karyawan terpilih (panduan koreksi)
+  // beserta daftar hari libur rutin DAN hari libur spesifik (nasional/khusus/
+  // cuti bersama), agar admin tahu tanggal mana yang masih bisa diproses.
+  // Kegagalan fetch tidak memblokir form — hanya membuat hint tidak tampil.
+  React.useEffect(() => {
+    if (!selectedEmployeeId) {
+      setAvailableDates([]);
+      return;
+    }
+    let cancelled = false;
+    setIsLoadingAvailableDates(true);
+    // Tiga jenis hari libur non-rutin di-fetch terpisah: saat difilter,
+    // API mengembalikan hingga 200 baris per jenis (tanpa paginasi).
+    const NON_ROUTINE_JENIS = ["nasional", "khusus", "collective_leave"];
+    Promise.allSettled([
+      fetch(`/api/attendance/history?employeeId=${encodeURIComponent(selectedEmployeeId)}&limit=100`)
+        .then((response) => response.json()),
+      fetch('/api/admin/routine-holidays')
+        .then((response) => response.json()),
+      ...NON_ROUTINE_JENIS.map((jenis) =>
+        fetch(`/api/admin/holidays?jenis=${jenis}`)
+          .then((response) => response.json()),
+      ),
+    ]).then((results) => {
+      if (cancelled) return;
+      const [historyResult, holidaysResult, ...specificResults] = results;
+      const dates = new Set<string>();
+      if (historyResult.status === 'fulfilled') {
+        const rows = historyResult.value?.data;
+        if (Array.isArray(rows)) {
+          for (const row of rows) {
+            if (typeof row?.tanggal === 'string' || row?.tanggal instanceof Date) {
+              const d = new Date(row.tanggal);
+              // Convention: tanggal disimpan sebagai 17:00 UTC hari D-1 (= 00:00 WIB hari D)
+              const wib = new Date(d.getTime() + 7 * 60 * 60 * 1000);
+              const yyyy = wib.getUTCFullYear();
+              const mm = String(wib.getUTCMonth() + 1).padStart(2, '0');
+              const dd = String(wib.getUTCDate()).padStart(2, '0');
+              dates.add(`${yyyy}-${mm}-${dd}`);
+            }
+          }
+        }
+        setAvailableDates(Array.from(dates).sort());
+      }
+      if (holidaysResult.status === 'fulfilled') {
+        const namaHari = holidaysResult.value?.data?.namaHari;
+        if (Array.isArray(namaHari)) setRoutineHolidayDays(namaHari);
+      }
+      // Gabungkan seluruh hari libur spesifik dari ketiga jenis.
+      const merged: Array<{ nama: string; tanggalMulai: string; tanggalSelesai: string; jenis: string }> = [];
+      for (const result of specificResults) {
+        if (result.status !== 'fulfilled') continue;
+        const rows = result.value?.data;
+        if (!Array.isArray(rows)) continue;
+        for (const row of rows) {
+          if (row?.jenis === 'rutin') continue; // defensif
+          merged.push({
+            nama: row.nama,
+            tanggalMulai: row.tanggalMulai,
+            tanggalSelesai: row.tanggalSelesai,
+            jenis: row.jenis,
+          });
+        }
+      }
+      setSpecificHolidays(merged);
+      setIsLoadingAvailableDates(false);
+    });
+    return () => { cancelled = true; };
+  }, [selectedEmployeeId]);
+
   // Pemetaan jenis koreksi ke field waktu yang harus ditampilkan.
   // - Waktu Masuk muncul pada: koreksi-masuk & koreksi-keduanya
   // - Waktu Pulang muncul pada: koreksi-pulang & koreksi-keduanya
@@ -805,6 +1074,33 @@ export function KoreksiAbsensi() {
   const tampilkanWaktuMasuk = ["koreksi-masuk", "koreksi-keduanya"].includes(koreksiType);
   const tampilkanWaktuPulang = ["koreksi-pulang", "koreksi-keduanya"].includes(koreksiType);
   const tampilkanWaktuPulangLembur = ["koreksi-pulang-lembur"].includes(koreksiType);
+
+  // Deteksi apakah tanggal terpilih jatuh pada hari libur rutin (dihitung dalam zona WIB).
+  // `tanggalAbsen` adalah tanggal kalender "YYYY-MM-DD", jadi langsung pakai
+  // `getDayIndexInJakarta` (sumber tunggal yang sama dengan sisi server) agar
+  // weekday-nya sesuai hari kalender tanggal terpilih, bukan instans D-1.
+  const hariWibTerpilih = getDayIndexInJakarta(tanggalAbsen || undefined);
+  const DAY_NAMES_WIB = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+  const namaHariWib = hariWibTerpilih >= 0 ? DAY_NAMES_WIB[hariWibTerpilih] : "";
+  const isRoutineHoliday = namaHariWib !== "" && routineHolidayDays.includes(namaHariWib);
+  const hasDataForSelectedDate = availableDates.includes(tanggalAbsen);
+
+  // Deteksi apakah tanggal terpilih jatuh di dalam rentang hari libur spesifik
+  // (nasional / khusus / cuti bersama). Aturan overlap disamakan dengan sisi
+  // server (`isHoliday`): batas hari WIB dayStart..dayEndExclusive harus
+  // beririsan dengan [tanggalMulai, tanggalSelesai] yang disimpan sebagai
+  // tengah-malam UTC.
+  const selectedDayDate = tanggalAbsen ? new Date(`${tanggalAbsen}T00:00:00Z`) : null;
+  const selectedBounds = selectedDayDate ? getJakartaDayBounds(selectedDayDate) : null;
+  const matchingSpecificHoliday = selectedBounds
+    ? specificHolidays.find((h) => {
+        const start = new Date(h.tanggalMulai).getTime();
+        const end = new Date(h.tanggalSelesai).getTime();
+        // Mirip isHoliday: tanggalMulai < dayEndExclusive AND tanggalSelesai >= dayStart
+        return start < selectedBounds.dayEndExclusive.getTime() && end >= selectedBounds.dayStart.getTime();
+      })
+    : undefined;
+  const isSpecificHoliday = Boolean(matchingSpecificHoliday);
 
   const handleJenisKoreksiChange = (value: string) => {
     setKoreksiType(value);
@@ -856,7 +1152,27 @@ export function KoreksiAbsensi() {
               onSubmit={async (e) => {
                 e.preventDefault();
                 setErrorMessage("");
+                setCorrectionErrorDates(null);
                 setIsSubmitting(true);
+
+                // Hari libur rutin tidak bisa dikoreksi — blokir langsung di form
+                if (isRoutineHoliday) {
+                  setErrorMessage(
+                    `Tanggal tersebut adalah hari libur rutin (${namaHariWib}) sehingga tidak dapat dikoreksi.`
+                  );
+                  setIsSubmitting(false);
+                  return;
+                }
+
+                // Hari libur spesifik (nasional/khusus/cuti bersama) juga bukan
+                // hari kerja — blokir langsung di form.
+                if (isSpecificHoliday && matchingSpecificHoliday) {
+                  setErrorMessage(
+                    `Tanggal tersebut jatuh pada hari libur "${matchingSpecificHoliday.nama}" sehingga tidak dapat dikoreksi.`
+                  );
+                  setIsSubmitting(false);
+                  return;
+                }
 
                 // Validate required fields
                 if (!selectedEmployeeId) {
@@ -896,9 +1212,16 @@ export function KoreksiAbsensi() {
                     }),
                   });
 
-                  const result = await response.json() as { error?: string };
+                  const result = await response.json() as {
+                    error?: string;
+                    availableDates?: string[];
+                  };
 
                   if (!response.ok) {
+                    // Jika server mengirim daftar tanggal tersedia, tampilkan sebagai panduan
+                    if (Array.isArray(result.availableDates) && result.availableDates.length > 0) {
+                      setCorrectionErrorDates(result.availableDates);
+                    }
                     throw new Error(result.error || 'Gagal menyimpan koreksi');
                   }
 
@@ -913,7 +1236,17 @@ export function KoreksiAbsensi() {
             >
               {errorMessage && (
                 <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
-                  {errorMessage}
+                  <p>{errorMessage}</p>
+                  {correctionErrorDates && correctionErrorDates.length > 0 && (
+                    <div className="mt-2 border-t border-rose-200 pt-2">
+                      <p className="font-bold">Tanggal yang memiliki data absensi:</p>
+                      <ul className="mt-1 list-inside list-disc text-xs">
+                        {correctionErrorDates.map((date) => (
+                          <li key={date}>{date}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                 </div>
               )}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -935,9 +1268,36 @@ export function KoreksiAbsensi() {
                 <Field label="Posisi / Jabatan">
                   <TextInput icon={Briefcase} value={selectedEmployeeJabatan} readOnly />
                 </Field>
-                <Field label="Tanggal Absen" required>
-                  <TextInput icon={CalendarDays} type="date" value={tanggalAbsen} onChange={(e) => setTanggalAbsen(e.target.value)} />
-                </Field>
+                <div>
+                  <Field label="Tanggal Absen" required>
+                    <TextInput icon={CalendarDays} type="date" value={tanggalAbsen} onChange={(e) => setTanggalAbsen(e.target.value)} />
+                  </Field>
+                  {selectedEmployeeId && (
+                    <div className="mt-2 space-y-1.5 text-xs">
+                      {isLoadingAvailableDates ? (
+                        <p className="text-slate-400">Memuat tanggal yang memiliki data absensi...</p>
+                      ) : isRoutineHoliday ? (
+                        <p className="font-semibold text-rose-600">
+                          Tanggal terpilih jatuh pada hari libur rutin ({namaHariWib}) sehingga tidak dapat dikoreksi.
+                        </p>
+                      ) : isSpecificHoliday && matchingSpecificHoliday ? (
+                        <p className="font-semibold text-rose-600">
+                          Tanggal terpilih jatuh pada hari libur "{matchingSpecificHoliday.nama}" sehingga tidak dapat dikoreksi.
+                        </p>
+                      ) : !hasDataForSelectedDate && availableDates.length > 0 ? (
+                        <p className="font-semibold text-amber-600">
+                          Belum ada data absen pada tanggal ini — baris baru akan dibuat saat koreksi diterapkan.
+                        </p>
+                      ) : null}
+                      {availableDates.length > 0 && (
+                        <p className="text-slate-500">
+                          Data tersedia: {availableDates.slice(0, 5).join(", ")}
+                          {availableDates.length > 5 && ` (+${availableDates.length - 5} lainnya)`}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
                 <Field label="Jenis Koreksi" required>
                   <SelectInput
                     value={koreksiType}

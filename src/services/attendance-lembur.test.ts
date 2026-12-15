@@ -66,6 +66,9 @@ const attendance_corrections = {
 const holidays = {
   findMany: vi.fn(),
 };
+const perjalanan_dinas_requests = {
+  findFirst: vi.fn(),
+};
 
 const dbMock: Record<string, any> = {
   attendances,
@@ -75,6 +78,7 @@ const dbMock: Record<string, any> = {
   employees,
   attendance_corrections,
   holidays,
+  perjalanan_dinas_requests,
   // Interactive transaction: the callback receives the same mock db, so
   // writes inside the transaction hit the same vi.fn()s and stay assertable.
   $transaction: vi.fn(),
@@ -156,6 +160,8 @@ function resetMocks() {
   quizzes.findUnique.mockResolvedValue(null);
   dbMock.$queryRaw.mockResolvedValue([]); // no random active quiz by default
   holidays.findMany.mockResolvedValue([]);
+  // No active business trip by default (travel guard in check-out paths)
+  perjalanan_dinas_requests.findFirst.mockResolvedValue(null);
 }
 
 /**

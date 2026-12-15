@@ -17,9 +17,10 @@ import {
   getTodayStartInJakarta,
   getTomorrowEndInJakarta,
   getJakartaDayBounds,
+  attendanceDateToJakartaString,
 } from '@/lib/utils';
 
-export type AttendanceStatus = 'hadir' | 'terlambat' | 'izin' | 'sakit' | 'cuti' | 'tidak-hadir' | 'lembur' | 'libur' | 'libur-rutin';
+export type AttendanceStatus = 'hadir' | 'terlambat' | 'izin' | 'sakit' | 'cuti' | 'tidak-hadir' | 'lembur' | 'libur' | 'libur-rutin' | 'perjalanan-dinas';
 
 /**
  * Get today's attendance for an employee
@@ -88,6 +89,21 @@ export async function processCheckIn(
     throw new Error('Hari libur rutin. Tidak bisa absen');
   }
 
+  // Guard: Check if employee is on an approved business trip
+  const activeTravel = await db.perjalanan_dinas_requests.findFirst({
+    where: {
+      employeeId,
+      status: 'disetujui',
+      tanggalMulai: { lte: today },
+      tanggalSelesai: { gte: today },
+      deletedAt: null,
+    },
+  });
+
+  if (activeTravel) {
+    throw new Error('Anda sedang dalam perjalanan dinas. Tidak perlu melakukan absensi.');
+  }
+
   // Validate GPS position - get first active location and validate
   const gpsValidation = await validatePositionAgainstAnyLocation({
     latitude: input.latitude,
@@ -138,6 +154,45 @@ export async function processCheckIn(
   });
 
   if (attendance) {
+    // Opsi A: If attendance has exemption status (izin/sakit/cuti) but no jamMasuk and not admin-corrected,
+    // check if the linked leave request was cancelled (dibatalkan) on or before this attendance date.
+    // If cancelled, allow check-in (attendance obligation returns).
+    if (
+      !attendance.dikoreksi &&
+      !attendance.jamMasuk &&
+      (attendance.status === 'izin' || attendance.status === 'sakit' || attendance.status === 'cuti')
+    ) {
+      // Find linked leave request for this date
+      const jakartaDateStr = attendanceDateToJakartaString(attendance.tanggal);
+      const [year, month, day] = jakartaDateStr.split('-').map(Number);
+      const dayStart = new Date(Date.UTC(year, month - 1, day - 1, 17, 0, 0, 0));
+      const dayEndExclusive = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+
+      const leaveRequest = await db.leave_requests.findFirst({
+        where: {
+          employeeId,
+          status: 'dibatalkan',
+          deletedAt: null,
+          tanggalMulai: { lt: dayEndExclusive },
+          tanggalSelesai: { gte: dayStart },
+          dibatalkanPada: { not: null, lte: dayEndExclusive },
+        },
+      });
+
+      if (leaveRequest) {
+        // Leave was cancelled on or before this date - allow check-in
+        // Attendance obligation returns, fall through to normal check-in logic
+      } else {
+        // Leave is still approved - block check-in
+        throw new Error(`Anda memiliki pengajuan ${attendance.status} yang disetujui untuk hari ini. Tidak perlu melakukan absensi.`);
+      }
+    }
+
+    // Baris yang sudah dikoreksi admin tidak boleh ditimpa oleh
+    // check-in ulang (jam/status koreksi harus tetap terjaga).
+    if (attendance.dikoreksi) {
+      throw new Error('Absensi hari ini telah dikoreksi admin. Jika ada ketidakcocokan, silakan hubungi admin.');
+    }
     if (attendance.jamMasuk) {
       throw new Error('Anda sudah melakukan check-in hari ini');
     }
@@ -218,8 +273,12 @@ export async function processCheckOut(
     throw new Error('Anda belum melakukan check-in. Silakan check-in terlebih dahulu');
   }
 
-  // Check if already checked out
+  // Check if already checked out (jamPulang terisi juga saat koreksi admin
+  // sudah menuliskan jam pulang).
   if (checkInRecord.jamPulang) {
+    if (checkInRecord.dikoreksi) {
+      throw new Error('Jam pulang hari ini telah dikoreksi admin. Check-out manual tidak dapat mengubahnya. Hubungi admin bila ada ketidakcocokan.');
+    }
     throw new Error('Anda sudah melakukan check-out hari ini');
   }
 
@@ -227,6 +286,21 @@ export async function processCheckOut(
   if (!isTimeAfterOrEqualInJakarta(17, 0)) {
     const currentTime = getCurrentTimeInJakarta();
     throw new Error(`Check-out hanya dapat dilakukan setelah pukul 17.00 WIB. Waktu saat ini: ${currentTime}`);
+  }
+
+  // Guard: Check if employee is on an approved business trip
+  const activeTravel = await db.perjalanan_dinas_requests.findFirst({
+    where: {
+      employeeId,
+      status: 'disetujui',
+      tanggalMulai: { lte: today },
+      tanggalSelesai: { gte: today },
+      deletedAt: null,
+    },
+  });
+
+  if (activeTravel) {
+    throw new Error('Anda sedang dalam perjalanan dinas. Tidak perlu melakukan absensi.');
   }
 
   // Validate GPS position
@@ -356,6 +430,21 @@ export async function processCheckOutLembur(
       },
     },
   });
+
+  // Guard: Check if employee is on an approved business trip
+  const activeTravel = await db.perjalanan_dinas_requests.findFirst({
+    where: {
+      employeeId,
+      status: 'disetujui',
+      tanggalMulai: { lte: today },
+      tanggalSelesai: { gte: today },
+      deletedAt: null,
+    },
+  });
+
+  if (activeTravel) {
+    throw new Error('Anda sedang dalam perjalanan dinas. Tidak perlu melakukan absensi.');
+  }
 
   // Fast-path duplicate check (a quick rejection for the common case; the
   // authoritative, atomic duplicate guard lives inside the transaction below)
@@ -752,17 +841,6 @@ export async function getAttendanceHistory(
 }
 
 /**
- * Convert an attendance.tanggal (17:00 UTC = Jakarta day) to Jakarta date string YYYY-MM-DD
- */
-function attendanceDateToJakartaString(attendanceDate: Date): string {
-  const jakartaMs = attendanceDate.getTime() + (7 * 60 * 60 * 1000);
-  const year = new Date(jakartaMs).getUTCFullYear();
-  const month = new Date(jakartaMs).getUTCMonth() + 1;
-  const day = new Date(jakartaMs).getUTCDate();
-  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-}
-
-/**
  * Get routine holiday days from the database (cached)
  */
 async function getRoutineHolidayDaysFromDb(): Promise<string[]> {
@@ -819,6 +897,9 @@ function getKeteranganForAttendance(att: any, dateObj: Date, hariNama: string): 
   if (status === 'libur' || status === 'libur-rutin') {
     return att.keterangan || '';
   }
+  if (status === 'perjalanan-dinas') {
+    return att.keterangan || 'Perjalanan Dinas';
+  }
   return '';
 }
 
@@ -859,7 +940,7 @@ export async function getAttendanceSummaryStats(
     where.tanggal.lt = new Date(Date.UTC(year, month - 1, day - 1, 17, 0, 0, 0));
   }
 
-  const [total, hadir, terlambat, izin, sakit, cuti, tidakHadir, lembur, libur, liburRutin] = await Promise.all([
+  const [total, hadir, terlambat, izin, sakit, cuti, tidakHadir, lembur, libur, liburRutin, perjalananDinas] = await Promise.all([
     db.attendances.count({ where }),
     db.attendances.count({ where: { ...where, status: 'hadir' } }),
     db.attendances.count({ where: { ...where, status: 'terlambat' } }),
@@ -870,6 +951,7 @@ export async function getAttendanceSummaryStats(
     db.attendances.count({ where: { ...where, jamPulangLembur: { not: null } } }),
     db.attendances.count({ where: { ...where, status: 'libur' } }),
     db.attendances.count({ where: { ...where, status: 'libur-rutin' } }),
+    db.attendances.count({ where: { ...where, status: 'perjalanan-dinas' } }),
   ]);
 
   return {
@@ -883,6 +965,7 @@ export async function getAttendanceSummaryStats(
     lembur,
     libur,
     liburRutin,
+    perjalananDinas,
   };
 }
 

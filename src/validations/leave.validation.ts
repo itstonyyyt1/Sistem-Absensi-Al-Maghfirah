@@ -4,7 +4,7 @@ import { z } from 'zod';
 export const LEAVE_JENIS_OPTIONS = ['izin', 'sakit', 'cuti'] as const;
 
 // Valid status pengajuan
-export const LEAVE_STATUS_OPTIONS = ['pending', 'approved', 'rejected'] as const;
+export const LEAVE_STATUS_OPTIONS = ['pending', 'approved', 'rejected', 'dibatalkan'] as const;
 
 // Valid jenis izin keperluan
 export const IZIN_KEPERLUAN_OPTIONS = ['keluarga', 'pribadi', 'mendesak', 'lainnya'] as const;
@@ -21,7 +21,23 @@ export const createLeaveRequestSchema = z.object({
   alasan: z.string()
     .min(1, 'Alasan tidak boleh kosong')
     .max(500, 'Alasan terlalu panjang (maksimal 500 karakter)'),
-  lampiranUrl: z.string().url('URL lampiran tidak valid').optional(),
+  lampiranUrl: z.string().refine(
+    (url) => {
+      // Allow relative URLs from our upload endpoint: /api/uploads/{id}
+      if (url.startsWith('/api/uploads/')) return true;
+      // Allow absolute http/https URLs
+      try {
+        const u = new URL(url);
+        return u.protocol === 'http:' || u.protocol === 'https:';
+      } catch {
+        return false;
+      }
+    },
+    { message: 'URL lampiran tidak valid. Harus berupa URL absolut (http/https) atau URL upload lokal (/api/uploads/...)' }
+  ).refine(
+    (url) => !url.startsWith('blob:'),
+    { message: 'URL lampiran tidak valid (blob: URL tidak diperbolehkan)' }
+  ).optional(),
   izinKeperluan: z.enum(IZIN_KEPERLUAN_OPTIONS).optional(),
 }).refine(
   (data) => data.tanggalMulai instanceof Date && data.tanggalSelesai instanceof Date && data.tanggalMulai <= data.tanggalSelesai,
@@ -39,10 +55,25 @@ export const updateLeaveRequestSchema = z.object({
     .optional(),
 });
 
-// Schema untuk pencarian/filter leave request
+// Schema untuk pembatalan persetujuan (Admin only) — Opsi A
+export const cancelLeaveRequestSchema = z.object({
+  status: z.literal('dibatalkan'),
+  alasanPembatalan: z.string()
+    .min(1, 'Alasan pembatalan wajib diisi')
+    .max(500, 'Alasan pembatalan terlalu panjang (maksimal 500 karakter)'),
+  catatanAdmin: z.string()
+    .max(500, 'Catatan admin terlalu panjang')
+    .optional(),
+});
+
+// Schema untuk pencarian/filter leave request.
+// Jenis/status diperluas untuk menyertakan pengajuan perjalanan dinas
+// ('perjalanan-dinas', 'disetujui', 'ditolak') karena daftar pengajuan
+// digabung di sisi server. Pembuatan pengajuan tetap memakai
+// LEAVE_JENIS_OPTIONS / LEAVE_STATUS_OPTIONS saja.
 export const leaveRequestSearchParamsSchema = z.object({
-  jenis: z.enum(LEAVE_JENIS_OPTIONS).optional(),
-  status: z.enum(LEAVE_STATUS_OPTIONS).optional(),
+  jenis: z.enum([...LEAVE_JENIS_OPTIONS, 'perjalanan-dinas' as const]).optional(),
+  status: z.enum([...LEAVE_STATUS_OPTIONS, 'disetujui' as const, 'ditolak' as const]).optional(),
   employeeId: z.string().optional(),
   page: z.number().min(1).default(1),
   limit: z.number().min(1).max(100).default(10),
@@ -75,14 +106,15 @@ export interface LeaveRequest {
     id: string;
     name: string;
   } | null;
-  jenis: string; // "izin" | "sakit" | "cuti"
+  jenis: string; // "izin" | "sakit" | "cuti" | "perjalanan-dinas"
+  tujuan?: string | null; // Hanya untuk pengajuan perjalanan dinas
   tanggalMulai: Date;
   tanggalSelesai: Date;
   durasiHari: number;
   alasan: string;
   lampiranUrl?: string | null;
   izinKeperluan?: string | null; // keluarga, pribadi, mendesak, lainnya
-  status: string; // "pending" | "approved" | "rejected"
+  status: string; // "pending" | "approved" | "rejected" | "disetujui" | "ditolak"
   catatanAdmin?: string | null;
   alasanPenolakan?: string | null; // Alasan khusus penolakan
   approvedAt?: Date | null;
@@ -105,16 +137,20 @@ export interface LeaveRequestListItem {
     id: string;
     name: string;
   } | null;
-  jenis: string; // "izin" | "sakit" | "cuti"
+  jenis: string; // "izin" | "sakit" | "cuti" | "perjalanan-dinas"
+  tujuan?: string | null; // Hanya untuk pengajuan perjalanan dinas
   tanggalMulai: Date;
   tanggalSelesai: Date;
   durasiHari: number;
   alasan: string;
   lampiranUrl?: string | null;
   izinKeperluan?: string | null; // keluarga, pribadi, mendesak, lainnya
-  status: string; // "pending" | "approved" | "rejected"
+  status: string; // "pending" | "approved" | "rejected" | "disetujui" | "ditolak" | "dibatalkan"
   catatanAdmin?: string | null;
   alasanPenolakan?: string | null; // Alasan khusus penolakan
+  alasanPembatalan?: string | null; // Alasan pembatalan oleh admin (Opsi A)
+  dibatalkanPada?: Date | null; // Waktu pembatalan (Opsi A)
+  dibatalkanOlehId?: string | null; // Admin yang membatalkan (Opsi A)
   approvedAt?: Date | null;
   approvedById?: string | null;
   createdAt: Date;

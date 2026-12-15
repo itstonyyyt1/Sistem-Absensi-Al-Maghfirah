@@ -16,10 +16,13 @@ import {
   ChevronRight,
   RefreshCw,
   MapPin,
+  Navigation,
   User,
   Check,
   FileText,
   X,
+  ExternalLink,
+  AlertTriangle,
 } from "lucide-react";
 import {
   Card,
@@ -31,6 +34,7 @@ import {
   BlueButton,
 } from "../shared/ui";
 import { SelectInput, Dash } from "../shared/form";
+import { gpsApi } from "../shared/api";
 import {
   cn,
   formatDateWithDay,
@@ -43,10 +47,11 @@ import {
 } from "@/lib/utils";
 
 // Import Leave Request types from validation file
-import type { LeaveRequest, LeaveRequestListItem, LeaveRequestResponse, LeaveStatus } from "@/validations/leave.validation";
+import type { LeaveRequestListItem, LeaveRequestResponse } from "@/validations/leave.validation";
+import type { StatusType } from "../shared/ui";
 
 // Types
-type AttendanceStatus = 'hadir' | 'terlambat' | 'izin' | 'sakit' | 'cuti' | 'tidak-hadir' | 'lembur' | 'libur' | 'libur-rutin';
+type AttendanceStatus = 'hadir' | 'terlambat' | 'izin' | 'sakit' | 'cuti' | 'tidak-hadir' | 'lembur' | 'libur' | 'libur-rutin' | 'perjalanan-dinas';
 
 interface AttendanceRecord {
   id: string;
@@ -61,7 +66,14 @@ interface AttendanceRecord {
   gps_locations?: {
     id: string;
     nama: string;
-  } | null;
+    radius?: number;
+  } | null | [];
+}
+
+interface ActiveGpsLocation {
+  id: string;
+  nama: string;
+  radius?: number;
 }
 
 interface AttendanceHistoryResponse {
@@ -82,6 +94,7 @@ interface SummaryStats {
   tidakHadir: number;
   lembur: number;
   libur: number;
+  perjalananDinas: number;
 }
 
 interface WorkSchedule {
@@ -168,6 +181,28 @@ export function RiwayatKehadiran() {
   const [isLoading, setIsLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [workSchedule, setWorkSchedule] = React.useState<WorkSchedule | null>(null);
+  const [registeredLocations, setRegisteredLocations] = React.useState<ActiveGpsLocation[]>([]);
+  const [isLocationLoading, setIsLocationLoading] = React.useState(true);
+  const [locationError, setLocationError] = React.useState<string | null>(null);
+
+  // Ambil daftar lokasi GPS terdaftar/aktif — sama dengan panel
+  // "Informasi Hari Ini" di Dashboard Karyawan.
+  React.useEffect(() => {
+    const fetchRegistered = async () => {
+      setIsLocationLoading(true);
+      setLocationError(null);
+      try {
+        const data = await gpsApi.getActive();
+        setRegisteredLocations(data.data || []);
+      } catch (e: any) {
+        setLocationError(e.message || 'Gagal memuat lokasi terdaftar');
+        setRegisteredLocations([]);
+      } finally {
+        setIsLocationLoading(false);
+      }
+    };
+    fetchRegistered();
+  }, []);
 
   // Generate month/year options
   const currentYear = new Date().getFullYear();
@@ -261,6 +296,7 @@ export function RiwayatKehadiran() {
     { value: 'lembur', label: 'Lembur' },
     { value: 'libur', label: 'Libur' },
     { value: 'libur-rutin', label: 'Libur Rutin' },
+    { value: 'perjalanan-dinas', label: 'Perjalanan Dinas' },
   ];
 
   // Calculate pagination range
@@ -340,7 +376,7 @@ export function RiwayatKehadiran() {
         <KpiCard label="Cuti" value={summaryStats?.cuti ?? 0} unit="Hari" icon={Umbrella} tone="teal" />
         <KpiCard label="Tidak Hadir" value={summaryStats?.tidakHadir ?? 0} unit="Hari" icon={XCircle} tone="red" />
         <KpiCard label="Lembur" value={summaryStats?.lembur ?? 0} unit="Hari" icon={Briefcase} tone="blue" />
-        <KpiCard label="Libur" value={summaryStats?.libur ?? 0} unit="Hari" icon={CalendarDays} tone="slate" />
+        <KpiCard label="Perjalanan Dinas" value={summaryStats?.perjalananDinas ?? 0} unit="Hari" icon={MapPin} tone="violet" />
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
@@ -516,11 +552,115 @@ export function RiwayatKehadiran() {
                   value={selectedRecord.jamPulangLembur ? formatTimeInJakarta(selectedRecord.jamPulangLembur) : <Dash />}
                   icon={Clock}
                 />
-                <InfoRow
-                  label="Lokasi Absensi Masuk"
-                  value={selectedRecord.gps_locations?.nama ?? (selectedRecord.status === 'izin' || selectedRecord.status === 'sakit' || selectedRecord.status === 'cuti' ? '-' : 'Kantor Pusat')}
-                  icon={MapPin}
-                />
+                {/* Lokasi absensi: sama dengan panel "Informasi Hari Ini"
+                    di Dashboard Karyawan — tampilkan titik lokasi terdaftar
+                    saat ini dari halaman Daftar Lokasi GPS. */}
+                {(() => {
+                  // Loading state
+                  if (isLocationLoading) {
+                    return <div className="py-2 text-center text-slate-400 text-sm">Memuat lokasi aktif...</div>;
+                  }
+
+                  // Error state
+                  if (locationError) {
+                    return (
+                      <div className="py-2">
+                        <InfoRow
+                          label="Lokasi Absensi"
+                          value={
+                            <span className="text-rose-600">{locationError}</span>
+                          }
+                          icon={MapPin}
+                        />
+                      </div>
+                    );
+                  }
+
+                  // Type guard for valid GPS location
+                  const isValidGpsLocation = (loc: any): loc is { nama: string; radius?: number } =>
+                    loc && typeof loc === 'object' && !Array.isArray(loc) && typeof loc.nama === 'string';
+
+                  // Record has valid GPS stored
+                  if (isValidGpsLocation(selectedRecord.gps_locations)) {
+                    return (
+                      <>
+                        <InfoRow
+                          label="Lokasi Absensi"
+                          value={selectedRecord.gps_locations.nama}
+                          icon={MapPin}
+                        />
+                        <InfoRow
+                          label="Radius Lokasi"
+                          value={
+                            typeof selectedRecord.gps_locations.radius === "number"
+                              ? `${selectedRecord.gps_locations.radius} meter`
+                              : "—"
+                          }
+                          icon={Navigation}
+                        />
+                      </>
+                    );
+                  }
+
+                  // Record exists but has no valid GPS stored (null/undefined or empty array)
+                  if (selectedRecord) {
+                    return (
+                      <>
+                        {/* Show "Lokasi tidak tercatat" for the record's own GPS */}
+                        <InfoRow
+                          label="Lokasi Absensi"
+                          value="Tidak tercatat"
+                          icon={MapPin}
+                        />
+                        {/* Show registered locations if available */}
+                        {registeredLocations.length > 0 ? (
+                          <div className="mt-2">
+                            <div className="text-xs font-semibold text-slate-600 mb-1">Lokasi Terdaftar</div>
+                            <div className="text-sm text-slate-700">
+                              {registeredLocations.map((l) => l.nama).join(", ")}
+                            </div>
+                            <InfoRow
+                              label="Radius Lokasi"
+                              value={
+                                registeredLocations.length === 1 &&
+                                typeof registeredLocations[0].radius === "number"
+                                  ? `${registeredLocations[0].radius} meter`
+                                  : "—"
+                              }
+                              icon={Navigation}
+                            />
+                          </div>
+                        ) : (
+                          <InfoRow
+                            label="Lokasi Terdaftar"
+                            value="Belum ada lokasi aktif"
+                            icon={MapPin}
+                          />
+                        )}
+                      </>
+                    );
+                  }
+
+                  // No registered locations
+                  if (registeredLocations.length === 0 && !isLocationLoading) {
+                    return (
+                      <InfoRow
+                        label="Lokasi Absensi"
+                        value="Belum ada lokasi aktif"
+                        icon={MapPin}
+                      />
+                    );
+                  }
+
+                  // Fallback (shouldn't reach here, but safety net)
+                  return (
+                    <InfoRow
+                      label="Lokasi Absensi"
+                      value="Belum ada lokasi aktif"
+                      icon={MapPin}
+                    />
+                  );
+                })()}
                 {selectedRecord.keterangan && (
                   <div className="py-2.5">
                     <div className="mb-1 flex items-center gap-2 text-sm font-semibold text-slate-600">
@@ -555,6 +695,12 @@ export function RiwayatPengajuan() {
   });
   const [isLoading, setIsLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+  const [selectedId, setSelectedId] = React.useState<string | null>(null);
+
+  const selectedRequest = React.useMemo(
+    () => data?.data.find(r => r.id === selectedId) ?? null,
+    [data, selectedId]
+  );
 
   // Fetch data
   const fetchData = React.useCallback(async () => {
@@ -593,13 +739,14 @@ export function RiwayatPengajuan() {
   // Calculate statistics from data
   const stats = React.useMemo(() => {
     if (!data?.data) {
-      return { total: 0, pending: 0, approved: 0, rejected: 0 };
+      return { total: 0, pending: 0, approved: 0, rejected: 0, dibatalkan: 0 };
     }
     const total = data.total;
     const pending = data.data.filter(r => r.status === 'pending').length;
-    const approved = data.data.filter(r => r.status === 'approved').length;
-    const rejected = data.data.filter(r => r.status === 'rejected').length;
-    return { total, pending, approved, rejected };
+    const approved = data.data.filter(r => r.status === 'approved' || r.status === 'disetujui').length;
+    const rejected = data.data.filter(r => r.status === 'rejected' || r.status === 'ditolak').length;
+    const dibatalkan = data.data.filter(r => r.status === 'dibatalkan').length;
+    return { total, pending, approved, rejected, dibatalkan };
   }, [data]);
 
   // Get status label for filter - matches StatusBadge mapping
@@ -608,6 +755,7 @@ export function RiwayatPengajuan() {
     { value: 'pending', label: 'Menunggu' },
     { value: 'approved', label: 'Disetujui' },
     { value: 'rejected', label: 'Ditolak' },
+    { value: 'dibatalkan', label: 'Dibatalkan' },
   ];
 
   // Calculate pagination range
@@ -641,164 +789,336 @@ export function RiwayatPengajuan() {
   return (
     <div className="space-y-6">
       {/* Summary */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
         <KpiCard label="Total Pengajuan" value={stats.total} icon={CalendarDays} tone="blue" />
         <KpiCard label="Menunggu" value={stats.pending} icon={Clock} tone="amber" />
         <KpiCard label="Disetujui" value={stats.approved} icon={CalendarCheck} tone="green" />
         <KpiCard label="Ditolak" value={stats.rejected} icon={XCircle} tone="red" />
+        <KpiCard label="Dibatalkan" value={stats.dibatalkan} icon={AlertTriangle} tone="amber" />
       </div>
 
-      <Card>
-        <CardHeader
-          title="Daftar Pengajuan"
-          icon={Filter}
-          iconColor="blue"
-          action={
-            <div className="flex items-center gap-2">
-              <SelectInput
-                className="w-40"
-                value={filters.jenis}
-                onChange={(v) => setFilters(f => ({ ...f, jenis: v, page: 1 }))}
-                placeholder="Semua Jenis"
-                options={[{ value: "", label: "Semua Jenis" }, { value: "izin", label: "Izin" }, { value: "sakit", label: "Sakit" }, { value: "cuti", label: "Cuti" }]}
-              />
-              <SelectInput
-                className="w-40"
-                value={filters.status}
-                onChange={(v) => setFilters(f => ({ ...f, status: v, page: 1 }))}
-                placeholder="Semua Status"
-                options={STATUS_OPTIONS}
-              />
-            </div>
-          }
-        />
-        <CardBody className="p-0">
-          {/* Loading, Error, Empty states */}
-          {isLoading ? (
-            <div className="p-4 text-center">Memuat data...</div>
-          ) : error ? (
-            <div className="p-4 text-center text-rose-600">{error}</div>
-          ) : data?.data.length === 0 ? (
-            <div className="p-4 text-center text-slate-500">Tidak ada data pengajuan</div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="bg-blue-600 text-left text-xs font-bold uppercase tracking-wider text-white">
-                    <th className="px-4 py-2.5">No</th>
-                    <th className="px-4 py-2.5">Jenis</th>
-                    <th className="px-4 py-2.5">Periode</th>
-                    <th className="px-4 py-2.5">Durasi</th>
-                    <th className="px-4 py-2.5">Lampiran</th>
-                    <th className="px-4 py-2.5">Tanggal Pengajuan</th>
-                    <th className="px-4 py-2.5 text-right">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {data?.data.map((request, i) => (
-                    <tr key={request.id} className="hover:bg-slate-50">
-                      <td className="px-4 py-3 font-medium text-slate-500">
-                        {paginationRange.start + i}
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className="inline-flex items-center gap-1.5 font-bold capitalize text-slate-900">
-                          <span
-                            className={cn(
-                              "flex h-6 w-6 items-center justify-center rounded-lg",
-                              request.jenis === "izin"
-                                ? "bg-amber-100 text-amber-700"
-                                : request.jenis === "sakit"
-                                ? "bg-sky-100 text-sky-700"
-                                : "bg-teal-100 text-teal-700",
-                            )}
-                          >
-                            {request.jenis === "izin" ? (
-                              <CalendarDays className="h-3.5 w-3.5" />
-                            ) : request.jenis === "sakit" ? (
-                              <Cross className="h-3.5 w-3.5" />
-                            ) : (
-                              <Umbrella className="h-3.5 w-3.5" />
-                            )}
-                          </span>
-                          {request.jenis}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 font-medium text-slate-700">
-                        {formatPeriod(request)}
-                      </td>
-                      <td className="px-4 py-3 text-slate-600">
-                        {request.durasiHari} hari
-                      </td>
-                      <td className="px-4 py-3">
-                        {request.lampiranUrl ? (
-                          <a
-                            href={request.lampiranUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="flex items-center gap-1.5 text-blue-600 hover:underline"
-                          >
-                            <FileText className="h-4 w-4" />
-                            <span className="text-xs">Lihat</span>
-                          </a>
-                        ) : request.jenis === "sakit" && request.durasiHari > 3 ? (
-                          <span className="text-xs text-slate-400">Wajib lampirkan</span>
-                        ) : (
-                          "-"
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-slate-600">
-                        {formatTanggalPengajuan(request.createdAt)}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <StatusBadge status={request.status as LeaveStatus} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          {/* Pagination */}
-          {data && data.totalPages > 1 && (
-            <div className="flex items-center justify-between border-t border-slate-100 px-4 py-3">
-              <span className="text-xs text-slate-500">
-                Menampilkan <b className="text-slate-700">{paginationRange.start}</b> - <b className="text-slate-700">{paginationRange.end}</b> dari{" "}
-                <b className="text-slate-700">{data.total}</b> data
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed"
-                  onClick={() => setFilters(f => ({ ...f, page: f.page - 1 }))}
-                  disabled={filters.page === 1}
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </button>
-                {Array.from({ length: Math.min(3, data.totalPages) }, (_, i) => i + 1).map((page) => (
-                  <button
-                    key={page}
-                    className={cn(
-                      "flex h-8 w-8 items-center justify-center rounded-lg border text-sm font-bold",
-                      filters.page === page
-                        ? "bg-blue-600 text-white border-blue-600"
-                        : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50",
-                    )}
-                    onClick={() => setFilters(f => ({ ...f, page }))}
-                  >
-                    {page}
-                  </button>
-                ))}
-                <button
-                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed"
-                  onClick={() => setFilters(f => ({ ...f, page: f.page + 1 }))}
-                  disabled={filters.page === data.totalPages}
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </button>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        {/* Table - wider */}
+        <Card className="lg:col-span-2">
+          <CardHeader
+            title="Daftar Pengajuan"
+            icon={Filter}
+            iconColor="blue"
+            action={
+              <div className="flex items-center gap-2">
+                <SelectInput
+                  className="w-40"
+                  value={filters.jenis}
+                  onChange={(v) => setFilters(f => ({ ...f, jenis: v, page: 1 }))}
+                  placeholder="Semua Jenis"
+                  options={[{ value: "", label: "Semua Jenis" }, { value: "izin", label: "Izin" }, { value: "sakit", label: "Sakit" }, { value: "cuti", label: "Cuti" }, { value: "perjalanan-dinas", label: "Perjalanan Dinas" }]}
+                />
+                <SelectInput
+                  className="w-40"
+                  value={filters.status}
+                  onChange={(v) => setFilters(f => ({ ...f, status: v, page: 1 }))}
+                  placeholder="Semua Status"
+                  options={STATUS_OPTIONS}
+                />
               </div>
-            </div>
-          )}
-        </CardBody>
-      </Card>
+            }
+          />
+          <CardBody className="p-0">
+            {/* Loading, Error, Empty states */}
+            {isLoading ? (
+              <div className="p-4 text-center">Memuat data...</div>
+            ) : error ? (
+              <div className="p-4 text-center text-rose-600">{error}</div>
+            ) : data?.data.length === 0 ? (
+              <div className="p-4 text-center text-slate-500">Tidak ada data pengajuan</div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="bg-blue-600 text-left text-xs font-bold uppercase tracking-wider text-white">
+                      <th className="px-4 py-2.5">No</th>
+                      <th className="px-4 py-2.5">Jenis</th>
+                      <th className="px-4 py-2.5">Periode</th>
+                      <th className="px-4 py-2.5">Durasi</th>
+                      <th className="px-4 py-2.5">Lampiran</th>
+                      <th className="px-4 py-2.5">Tanggal Pengajuan</th>
+                      <th className="px-4 py-2.5 text-right">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {data?.data.map((request, i) => (
+                      <tr
+                        key={request.id}
+                        onClick={() => setSelectedId(request.id)}
+                        className={cn(
+                          "cursor-pointer transition-colors",
+                          selectedId === request.id
+                            ? "bg-blue-50"
+                            : "hover:bg-slate-50",
+                        )}
+                      >
+                        <td className="px-4 py-3 font-medium text-slate-500">
+                          {paginationRange.start + i}
+                        </td>
+                        <td className="px-4 py-3">
+                          <span className="inline-flex items-center gap-1.5 font-bold capitalize text-slate-900">
+                            <span
+                              className={cn(
+                                "flex h-6 w-6 items-center justify-center rounded-lg",
+                                request.jenis === "izin"
+                                  ? "bg-amber-100 text-amber-700"
+                                  : request.jenis === "sakit"
+                                  ? "bg-sky-100 text-sky-700"
+                                  : request.jenis === "perjalanan-dinas"
+                                  ? "bg-violet-100 text-violet-700"
+                                  : "bg-teal-100 text-teal-700",
+                              )}
+                            >
+                              {request.jenis === "izin" ? (
+                                <CalendarDays className="h-3.5 w-3.5" />
+                              ) : request.jenis === "sakit" ? (
+                                <Cross className="h-3.5 w-3.5" />
+                              ) : request.jenis === "perjalanan-dinas" ? (
+                                <MapPin className="h-3.5 w-3.5" />
+                              ) : (
+                                <Umbrella className="h-3.5 w-3.5" />
+                              )}
+                            </span>
+                            {request.jenis === "perjalanan-dinas"
+                              ? "Perjalanan Dinas"
+                              : request.jenis}
+                            {request.jenis === "perjalanan-dinas" && request.tujuan ? (
+                              <span className="font-medium text-slate-500"> Menuju {request.tujuan}</span>
+                            ) : null}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 font-medium text-slate-700">
+                          {formatPeriod(request)}
+                        </td>
+                        <td className="px-4 py-3 text-slate-600">
+                          {request.durasiHari} hari
+                        </td>
+                        <td className="px-4 py-3">
+                          {(() => {
+                            if (!request.lampiranUrl) {
+                              return request.jenis === "sakit" ? (
+                                <span className="text-xs text-slate-400">Wajib lampirkan</span>
+                              ) : (
+                                <span className="text-slate-400">-</span>
+                              );
+                            }
+                            const isLegacyBlob = request.lampiranUrl.startsWith('blob:');
+                            if (isLegacyBlob) {
+                              return <span className="text-xs text-slate-400 italic">Lampiran tidak tersedia (data lama)</span>;
+                            }
+                            return (
+                              <a
+                                href={request.lampiranUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex items-center gap-1.5 text-blue-600 hover:underline"
+                              >
+                                <FileText className="h-4 w-4" />
+                                <span className="text-xs">Lihat</span>
+                                <ExternalLink className="h-3 w-3" />
+                              </a>
+                            );
+                          })()}
+                        </td>
+                        <td className="px-4 py-3 text-slate-600">
+                          {formatTanggalPengajuan(request.createdAt)}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <StatusBadge status={request.status as StatusType} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {/* Pagination */}
+            {data && data.totalPages > 1 && (
+              <div className="flex items-center justify-between border-t border-slate-100 px-4 py-3">
+                <span className="text-xs text-slate-500">
+                  Menampilkan <b className="text-slate-700">{paginationRange.start}</b> - <b className="text-slate-700">{paginationRange.end}</b> dari{" "}
+                  <b className="text-slate-700">{data.total}</b> data
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed"
+                    onClick={() => setFilters(f => ({ ...f, page: f.page - 1 }))}
+                    disabled={filters.page === 1}
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  {Array.from({ length: Math.min(3, data.totalPages) }, (_, i) => i + 1).map((page) => (
+                    <button
+                      key={page}
+                      className={cn(
+                        "flex h-8 w-8 items-center justify-center rounded-lg border text-sm font-bold",
+                        filters.page === page
+                          ? "bg-blue-600 text-white border-blue-600"
+                          : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50",
+                      )}
+                      onClick={() => setFilters(f => ({ ...f, page }))}
+                    >
+                      {page}
+                    </button>
+                  ))}
+                  <button
+                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed"
+                    onClick={() => setFilters(f => ({ ...f, page: f.page + 1 }))}
+                    disabled={filters.page === data.totalPages}
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+          </CardBody>
+        </Card>
+
+        {/* Detail card */}
+        <Card className="lg:col-span-1">
+          <CardHeader title="Detail Pengajuan" icon={Info} iconColor="blue" />
+          <CardBody className="divide-y divide-slate-100">
+            {selectedRequest ? (
+              <>
+                <InfoRow
+                  label="Jenis"
+                  value={
+                    <>
+                      {selectedRequest.jenis === "perjalanan-dinas"
+                        ? "Perjalanan Dinas"
+                        : selectedRequest.jenis}
+                      {selectedRequest.jenis === "perjalanan-dinas" && selectedRequest.tujuan && (
+                        <span className="ml-2 font-medium text-slate-500">Menuju {selectedRequest.tujuan}</span>
+                      )}
+                    </>
+                  }
+                  icon={
+                    selectedRequest.jenis === "izin"
+                      ? CalendarDays
+                      : selectedRequest.jenis === "sakit"
+                      ? Cross
+                      : selectedRequest.jenis === "perjalanan-dinas"
+                      ? MapPin
+                      : Umbrella
+                  }
+                />
+                <InfoRow label="Periode" value={formatPeriod(selectedRequest)} icon={CalendarDays} />
+                <InfoRow label="Durasi" value={`${selectedRequest.durasiHari} hari`} icon={Clock} />
+                <InfoRow
+                  label="Lampiran"
+                  value={
+                    (() => {
+                      if (!selectedRequest.lampiranUrl) {
+                        return selectedRequest.jenis === "sakit" ? (
+                          <span className="text-slate-400">Wajib lampirkan</span>
+                        ) : (
+                          <Dash />
+                        );
+                      }
+                      const isLegacyBlob = selectedRequest.lampiranUrl.startsWith('blob:');
+                      if (isLegacyBlob) {
+                        return <span className="text-sm text-slate-400 italic">Lampiran tidak tersedia (data lama)</span>;
+                      }
+                      const label = selectedRequest.jenis === "sakit" ? "Surat Dokter" : "Dokumen Perjalanan Dinas";
+                      return (
+                        <a
+                          href={selectedRequest.lampiranUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center gap-1.5 text-blue-600 hover:underline"
+                        >
+                          <FileText className="h-4 w-4" />
+                          <span className="text-sm">Lihat {label}</span>
+                          <ExternalLink className="h-4 w-4" />
+                        </a>
+                      );
+                    })()
+                  }
+                  icon={FileText}
+                />
+                <InfoRow label="Tanggal Pengajuan" value={formatTanggalPengajuan(selectedRequest.createdAt)} icon={CalendarCheck} />
+                <InfoRow label="Alasan" value={selectedRequest.alasan} icon={Info} />
+                <div className="py-2.5">
+                  <div className="mb-1.5 text-sm font-semibold text-slate-600">Status</div>
+                  <StatusBadge status={selectedRequest.status as StatusType} />
+                </div>
+                {(() => {
+                  // Single unified admin note block (mirrors AdminScreens1 logic):
+                  // - For dibatalkan: show cancellation reason and date from alasanPembatalan and dibatalkanPada
+                  // - For rejected/ditolak: show rejection reason from alasanPenolakan (travel) or catatanAdmin (leave)
+                  // - For approved/disetujui: show catatanAdmin ("Disetujui" or custom note)
+                  // - For pending/other: don't show
+                  if (selectedRequest.status === "dibatalkan") {
+                    const reason = selectedRequest.alasanPembatalan || "";
+                    const cancelledAt = selectedRequest.dibatalkanPada;
+                    return (
+                      <div className="py-2.5">
+                        <div className="mb-1 flex items-center gap-2 text-sm font-semibold text-slate-600">
+                          <AlertTriangle className="h-4 w-4 text-amber-500" />
+                          Alasan Pembatalan
+                        </div>
+                        <p className="text-sm font-medium text-amber-700">{reason || "-"}</p>
+                        {cancelledAt && (
+                          <p className="text-xs text-slate-500 mt-1">
+                            Dibatalkan pada: {new Date(cancelledAt).toLocaleDateString('id-ID', {
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  } else if (selectedRequest.status === "rejected" || selectedRequest.status === "ditolak") {
+                    const rawReason = selectedRequest.jenis === "perjalanan-dinas"
+                      ? selectedRequest.alasanPenolakan
+                      : selectedRequest.catatanAdmin;
+                    // Normalisasi data lama: baris cuti/izin yang ditolak sebelum perbaikan
+                    // menyimpan alasannya di catatanAdmin dengan prefix "Penolakan: " —
+                    // buang prefix-nya karena heading di atas sudah "Alasan Penolakan".
+                    const reason = (rawReason || "").replace(/^Penolakan:\s*/i, "");
+                    if (reason) {
+                      return (
+                        <div className="py-2.5">
+                          <div className="mb-1 flex items-center gap-2 text-sm font-semibold text-slate-600">
+                            <XCircle className="h-4 w-4 text-rose-500" />
+                            Alasan Penolakan
+                          </div>
+                          <p className="text-sm font-medium text-rose-700">{reason}</p>
+                        </div>
+                      );
+                    }
+                  } else if (selectedRequest.status === "approved" || selectedRequest.status === "disetujui") {
+                    if (selectedRequest.catatanAdmin) {
+                      return (
+                        <div className="py-2.5">
+                          <div className="mb-1 flex items-center gap-2 text-sm font-semibold text-slate-600">
+                            <Info className="h-4 w-4 text-blue-500" />
+                            Catatan Admin
+                          </div>
+                          <p className="text-sm font-medium text-slate-700">{selectedRequest.catatanAdmin}</p>
+                        </div>
+                      );
+                    }
+                  }
+                  return null;
+                })()}
+              </>
+            ) : (
+              <div className="py-8 text-center text-slate-500">
+                Pilih pengajuan untuk melihat detail
+              </div>
+            )}
+          </CardBody>
+        </Card>
+      </div>
     </div>
   );
 }

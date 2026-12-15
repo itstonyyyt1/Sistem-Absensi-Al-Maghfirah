@@ -19,6 +19,8 @@ interface SidebarProps {
   onNavigate: (screen: ScreenId) => void;
   mobileOpen: boolean;
   setMobileOpen: (open: boolean) => void;
+  navCollapsed: boolean;
+  onToggleNav: () => void;
 }
 
 export function Sidebar({
@@ -27,6 +29,8 @@ export function Sidebar({
   onNavigate,
   mobileOpen,
   setMobileOpen,
+  navCollapsed,
+  onToggleNav,
 }: SidebarProps) {
   const nav: NavItem[] = role === "admin" ? ADMIN_NAV : KARYAWAN_NAV;
   const [expandedGroups, setExpandedGroups] = React.useState<Record<string, boolean>>(() => {
@@ -39,6 +43,21 @@ export function Sidebar({
     }
     return map;
   });
+
+  // Perkenalan kondisi desktop (lg+) secara reaktif, agar label a11y tombol
+  // brand selalu sesuai perilaku aktual di lebar layar saat ini.
+  const [isDesktop, setIsDesktop] = React.useState(
+    () =>
+      typeof window !== "undefined" &&
+      window.matchMedia("(min-width: 1024px)").matches,
+  );
+  React.useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    setIsDesktop(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
 
   // Auto-expand active group and collapse all others whenever activeScreen changes.
   // Membuka hanya grup yang berisi halaman aktif, menutup grup lain secara otomatis
@@ -73,17 +92,35 @@ export function Sidebar({
       )}
       <aside
         className={cn(
-          "fixed inset-y-0 left-0 z-50 flex w-[320px] flex-col border-r border-slate-200 bg-white transition-transform duration-300 lg:static lg:translate-x-0",
+          "fixed inset-y-0 left-0 z-50 flex w-[320px] flex-col border-r border-slate-200 bg-white transition-[transform,width,border-color] duration-300 ease-in-out lg:static lg:translate-x-0 lg:transition-[width,border-color]",
+          navCollapsed ? "lg:w-0 lg:min-w-0 lg:overflow-hidden lg:border-r-0" : "lg:w-[320px]",
           mobileOpen ? "translate-x-0" : "-translate-x-full",
         )}
       >
-        {/* Brand */}
+        {/* Brand — menekan logo Yayasan membuka/tutup sidebar (desktop) */}
         <div className="flex items-center justify-between gap-3 px-5 pt-5 pb-4">
-          <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              // Mobile: logo menutup drawer. Desktop: logo toggle sidebar
+              // (collapse). State collapse hanya berdampak di lg ke atas.
+              setMobileOpen(false);
+              if (isDesktop) onToggleNav();
+            }}
+            aria-label={
+              isDesktop
+                ? navCollapsed
+                  ? "Tampilkan menu navigasi"
+                  : "Sembunyikan menu navigasi"
+                : "Tutup menu"
+            }
+            aria-expanded={isDesktop ? !navCollapsed : undefined}
+            className="group flex min-w-0 items-center gap-3 rounded-xl px-1 py-0.5 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          >
             <div className="flex h-12 w-12 shrink-0 items-center justify-center">
               <MosqueLogo className="h-12 w-12" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h1 className="text-base font-extrabold leading-tight text-slate-900">
                 Yayasan
                 <br />
@@ -94,7 +131,15 @@ export function Sidebar({
               </p>
               <div className="mt-1.5 h-1 w-12 rounded-full bg-gradient-to-r from-emerald-500 to-green-600" />
             </div>
-          </div>
+            {/* Indikator arah toggle, hanya terlihat di desktop */}
+            <ChevronDown
+              className={cn(
+                "hidden h-4 w-4 shrink-0 text-slate-400 transition-transform lg:block",
+                navCollapsed ? "-rotate-90" : "rotate-90 group-hover:text-slate-700",
+              )}
+              aria-hidden="true"
+            />
+          </button>
           <button
             className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 lg:hidden"
             onClick={() => setMobileOpen(false)}
@@ -107,7 +152,7 @@ export function Sidebar({
         <div className="mx-5 mb-3 border-t border-slate-100" />
 
         {/* Nav */}
-        <nav className="flex-1 overflow-y-auto px-3 py-2 scrollbar-thin">
+        <nav className="flex-1 min-w-0 overflow-y-auto px-3 py-2 scrollbar-thin">
           <ul className="space-y-1">
             {nav.map((item) => {
               if (isNavGroup(item)) {

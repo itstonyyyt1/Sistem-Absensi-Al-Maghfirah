@@ -22,20 +22,53 @@ import {
 import { Field, TextInput, TextArea, SelectInput } from "../shared/form";
 import { Modal } from "./AbsensiScreen";
 import { meApi, leaveRequestApi } from "../shared/api";
+import type { ScreenId } from "../navigation";
 
-type PengajuanJenis = "izin" | "sakit" | "cuti";
+const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
+const ALLOWED_MIME_TYPES = ['application/pdf', 'image/jpeg', 'image/png'];
+
+async function uploadFile(file: File): Promise<string> {
+  // Client-side validation
+  if (file.size > MAX_FILE_SIZE) {
+    throw new Error('Ukuran file melebihi batas 5 MB');
+  }
+  if (!ALLOWED_MIME_TYPES.includes(file.type)) {
+    throw new Error('Tipe file tidak didukung. Hanya PDF, JPEG, dan PNG yang diizinkan.');
+  }
+
+  const formData = new FormData();
+  formData.append('file', file);
+
+  const response = await fetch('/api/uploads', {
+    method: 'POST',
+    credentials: 'include',
+    body: formData,
+  });
+
+  if (!response.ok) {
+    const error = await response.json() as { error?: string };
+    throw new Error(error.error || 'Gagal mengunggah file');
+  }
+
+  const result = await response.json() as { data: { url: string } };
+  return result.data.url;
+}
+
+type PengajuanJenis = "izin" | "sakit" | "cuti" | "perjalanan";
 
 interface PengajuanScreenProps {
   jenis: PengajuanJenis;
+  onNavigate?: (s: ScreenId) => void;
 }
 
 const META: Record<
   PengajuanJenis,
-  { label: string; icon: typeof ClipboardList; tone: "amber" | "blue" | "green" }
+  { label: string; icon: typeof ClipboardList; tone: "amber" | "blue" | "green" | "slate" }
 > = {
   izin: { label: "Pengajuan Izin", icon: ClipboardList, tone: "amber" },
   sakit: { label: "Pengajuan Sakit", icon: Cross, tone: "blue" },
   cuti: { label: "Pengajuan Cuti", icon: Umbrella, tone: "green" },
+  perjalanan: { label: "Pengajuan Perjalanan Dinas", icon: Briefcase, tone: "slate" },
 };
 
 /** Mapping kode jabatan ke nama lengkap */
@@ -67,7 +100,7 @@ function calcCalendarDays(start: string | null, end: string | null): number {
   return Math.max(1, diff);
 }
 
-export function PengajuanScreen({ jenis }: PengajuanScreenProps) {
+export function PengajuanScreen({ jenis, onNavigate }: PengajuanScreenProps) {
   const meta = META[jenis];
   const [showSuccess, setShowSuccess] = React.useState(false);
   const [showError, setShowError] = React.useState<string | null>(null);
@@ -95,6 +128,14 @@ export function PengajuanScreen({ jenis }: PengajuanScreenProps) {
   const [cutiMulai, setCutiMulai] = React.useState("");
   const [cutiSelesai, setCutiSelesai] = React.useState("");
   const [sisaCuti, setSisaCuti] = React.useState<number>(0);
+
+  // Perjalanan dinas state
+  const [perjalananTujuan, setPerjalananTujuan] = React.useState("");
+  const [perjalananMulai, setPerjalananMulai] = React.useState("");
+  const [perjalananSelesai, setPerjalananSelesai] = React.useState("");
+  const [perjalananLampiran, setPerjalananLampiran] = React.useState<File | null>(null);
+  const [perjalananLampiranName, setPerjalananLampiranName] = React.useState("");
+
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const tanggalDibuat = React.useMemo(() => formatDateIndo(new Date()), []);
 
@@ -116,11 +157,8 @@ export function PengajuanScreen({ jenis }: PengajuanScreenProps) {
     leaveRequestApi.getBalance().then((res) => setSisaCuti(res.data?.sisaCuti ?? 0)).catch(() => setSisaCuti(0));
   }, [jenis]);
 
-  // Required lampiran: true when sakit > 3 calendar days
-  const requiredLampiran = React.useMemo(() => {
-    if (jenis !== "sakit") return false;
-    return calcCalendarDays(sakitMulai, sakitSelesai) > 3;
-  }, [jenis, sakitMulai, sakitSelesai]);
+  // Required lampiran: wajib untuk semua pengajuan sakit (tanpa batasan hari)
+  const requiredLampiran = jenis === "sakit";
 
   // Validation: Check if form is valid and can be submitted
   const validateForm = (): string | null => {
@@ -133,7 +171,7 @@ export function PengajuanScreen({ jenis }: PengajuanScreenProps) {
       if (!sakitMulai) return "Tanggal mulai harus diisi";
       if (!sakitSelesai) return "Tanggal selesai harus diisi";
       if (calcCalendarDays(sakitMulai, sakitSelesai) < 1) return "Tanggal mulai tidak boleh lebih dari tanggal selesai";
-      if (requiredLampiran && !lampiranFile) return "Lampiran surat dokter wajib diunggah (durasi > 3 hari)";
+      if (requiredLampiran && !lampiranFile) return "Lampiran surat dokter wajib diunggah";
       if (!reason.trim()) return "Alasan pengajuan harus diisi";
     }
     if (jenis === "cuti") {
@@ -141,6 +179,13 @@ export function PengajuanScreen({ jenis }: PengajuanScreenProps) {
       if (!cutiSelesai) return "Tanggal selesai harus diisi";
       if (calcCalendarDays(cutiMulai, cutiSelesai) < 1) return "Tanggal mulai tidak boleh lebih dari tanggal selesai";
       if (!jenisCuti) return "Jenis cuti harus dipilih";
+      if (!reason.trim()) return "Alasan pengajuan harus diisi";
+    }
+    if (jenis === "perjalanan") {
+      if (!perjalananTujuan.trim()) return "Tujuan perjalanan harus diisi";
+      if (!perjalananMulai) return "Tanggal mulai harus diisi";
+      if (!perjalananSelesai) return "Tanggal selesai harus diisi";
+      if (calcCalendarDays(perjalananMulai, perjalananSelesai) < 1) return "Tanggal mulai tidak boleh lebih dari tanggal selesai";
       if (!reason.trim()) return "Alasan pengajuan harus diisi";
     }
     return null;
@@ -164,6 +209,40 @@ export function PengajuanScreen({ jenis }: PengajuanScreenProps) {
     setShowError(null);
 
     try {
+      // ── Perjalanan dinas: dedicated endpoint with its own payload ──
+      if (jenis === "perjalanan") {
+        const travelPayload: Record<string, unknown> = {
+          tujuan: perjalananTujuan,
+          alasan: reason,
+          tanggalMulai: new Date(perjalananMulai).toISOString(),
+          tanggalSelesai: new Date(perjalananSelesai).toISOString(),
+        };
+        if (perjalananLampiran) {
+          travelPayload.lampiranUrl = await uploadFile(perjalananLampiran);
+        }
+
+        const travelResponse = await fetch('/api/perjalanan-dinas', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify(travelPayload),
+        });
+
+        if (!travelResponse.ok) {
+          const error = await travelResponse.json() as { error?: string };
+          throw new Error(error.error || 'Gagal mengirim pengajuan');
+        }
+
+        setShowSuccess(true);
+        setReason("");
+        setPerjalananTujuan("");
+        setPerjalananMulai("");
+        setPerjalananSelesai("");
+        setPerjalananLampiran(null);
+        setPerjalananLampiranName("");
+        return;
+      }
+
       const requestData: any = {
         employeeId: userId, // Added employeeId from authenticated user
         jenis,
@@ -180,7 +259,7 @@ export function PengajuanScreen({ jenis }: PengajuanScreenProps) {
         requestData.tanggalMulai = new Date(sakitMulai).toISOString();
         requestData.tanggalSelesai = new Date(sakitSelesai).toISOString();
         if (lampiranFile) {
-          requestData.lampiranUrl = URL.createObjectURL(lampiranFile);
+          requestData.lampiranUrl = await uploadFile(lampiranFile);
         }
       }
 
@@ -242,7 +321,10 @@ export function PengajuanScreen({ jenis }: PengajuanScreenProps) {
               Pengajuan {meta.label.toLowerCase()} Anda telah dikirim ke Admin untuk ditinjau. Status dapat dipantau di halaman Riwayat Pengajuan.
             </p>
             <button
-              onClick={() => setShowSuccess(false)}
+              onClick={() => {
+                setShowSuccess(false);
+                onNavigate?.("riwayat-pengajuan");
+              }}
               className="mt-5 w-full rounded-xl bg-gradient-to-r from-emerald-600 to-green-600 px-4 py-2.5 text-sm font-bold text-white shadow-glow"
             >
               Selesai
@@ -376,12 +458,7 @@ export function PengajuanScreen({ jenis }: PengajuanScreenProps) {
                       </span>
                       {requiredLampiran && (
                         <span className="ml-2 font-semibold text-red-600">
-                          • Lampiran surat dokter WAJIB (&gt; 3 hari)
-                        </span>
-                      )}
-                      {!requiredLampiran && (
-                        <span className="ml-2 text-blue-500">
-                          • Lampiran opsional (≤ 3 hari)
+                          • Lampiran surat dokter WAJIB
                         </span>
                       )}
                     </div>
@@ -389,11 +466,7 @@ export function PengajuanScreen({ jenis }: PengajuanScreenProps) {
 
                   <Field
                     label={`Upload Lampiran (Surat Dokter)`}
-                    hint={`PDF/JPG/PNG, maks 5 MB.${
-                      requiredLampiran
-                        ? " Wajib bila durasi > 3 hari."
-                        : " Opsional bila durasi ≤ 3 hari."
-                    }`}
+                    hint="PDF/JPG/PNG, maks 5 MB. Wajib diunggah untuk pengajuan sakit."
                   >
                     <label className="cursor-pointer">
                       <input
@@ -402,6 +475,16 @@ export function PengajuanScreen({ jenis }: PengajuanScreenProps) {
                         className="hidden"
                         onChange={(e) => {
                           const file = e.target.files?.[0] ?? null;
+                          if (file) {
+                            if (file.size > MAX_FILE_SIZE) {
+                              setShowError('Ukuran file melebihi batas 5 MB');
+                              return;
+                            }
+                            if (!ALLOWED_MIME_TYPES.includes(file.type)) {
+                              setShowError('Tipe file tidak didukung. Hanya PDF, JPEG, dan PNG yang diizinkan.');
+                              return;
+                            }
+                          }
                           setLampiranFile(file);
                           setLampiranName(file?.name ?? "");
                         }}
@@ -522,6 +605,103 @@ export function PengajuanScreen({ jenis }: PengajuanScreenProps) {
                   <Field label="Alasan" required hint="Maks. 500 karakter">
                     <TextArea
                       placeholder="Jelaskan alasan pengajuan cuti..."
+                      rows={4}
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                      required
+                    />
+                  </Field>
+                </>
+              )}
+
+              {/* ── Perjalanan dinas fields ─────────────────────────── */}
+              {jenis === "perjalanan" && (
+                <>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <Field label="Tujuan Perjalanan" required>
+                      <TextInput
+                        icon={Briefcase}
+                        value={perjalananTujuan}
+                        onChange={(e) => setPerjalananTujuan(e.target.value)}
+                        placeholder="mis. Jakarta Pusat"
+                        required
+                      />
+                    </Field>
+                    <Field label="Tanggal Mulai" required>
+                      <TextInput
+                        icon={CalendarDays}
+                        type="date"
+                        value={perjalananMulai}
+                        onChange={(e) => setPerjalananMulai(e.target.value)}
+                        required
+                      />
+                    </Field>
+                    <Field label="Tanggal Selesai" required>
+                      <TextInput
+                        icon={CalendarDays}
+                        type="date"
+                        value={perjalananSelesai}
+                        onChange={(e) => setPerjalananSelesai(e.target.value)}
+                        required
+                      />
+                    </Field>
+                  </div>
+
+                  {/* Show duration info when both dates selected */}
+                  {calcCalendarDays(perjalananMulai, perjalananSelesai) > 0 && (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+                      Durasi:{" "}
+                      <span className="font-bold">
+                        {calcCalendarDays(perjalananMulai, perjalananSelesai)} hari
+                      </span>
+                      <span className="ml-2 text-slate-500">
+                        • Pada hari yang disetujui, Anda dikecualikan dari absensi masuk/pulang.
+                      </span>
+                    </div>
+                  )}
+
+                  <Field
+                    label="Upload Lampiran (Dokumen Pendukung)"
+                    hint="PDF/JPG/PNG, maks 5 MB. Opsional."
+                  >
+                    <label className="cursor-pointer">
+                      <input
+                        type="file"
+                        accept=".pdf,.jpg,.jpeg,.png"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0] ?? null;
+                          if (file) {
+                            if (file.size > MAX_FILE_SIZE) {
+                              setShowError('Ukuran file melebihi batas 5 MB');
+                              return;
+                            }
+                            if (!ALLOWED_MIME_TYPES.includes(file.type)) {
+                              setShowError('Tipe file tidak didukung. Hanya PDF, JPEG, dan PNG yang diizinkan.');
+                              return;
+                            }
+                          }
+                          setPerjalananLampiran(file);
+                          setPerjalananLampiranName(file?.name ?? "");
+                        }}
+                      />
+                      <div className="rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-5 text-center hover:border-emerald-400">
+                        <Upload className="mx-auto h-7 w-7 text-slate-400" />
+                        <p className="mt-1 text-sm font-semibold text-slate-600">
+                          {perjalananLampiranName
+                            ? perjalananLampiranName
+                            : "Klik untuk upload atau drag & drop"}
+                        </p>
+                        <p className="text-xs text-slate-400">
+                          PDF/JPG/PNG, maks 5 MB
+                        </p>
+                      </div>
+                    </label>
+                  </Field>
+
+                  <Field label="Alasan" required hint="Maks. 500 karakter">
+                    <TextArea
+                      placeholder="Jelaskan alasan perjalanan dinas..."
                       rows={4}
                       value={reason}
                       onChange={(e) => setReason(e.target.value)}

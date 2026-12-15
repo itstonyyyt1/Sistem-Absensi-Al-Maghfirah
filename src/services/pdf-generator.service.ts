@@ -53,6 +53,7 @@ export function formatStatusCell(
     libur: 'Libur',
     'libur-rutin': 'Libur Rutin',
     lembur: 'Lembur',
+    'perjalanan-dinas': 'Perjalanan Dinas',
   };
 
   const baseLabel = statusMap[status] || status;
@@ -98,6 +99,7 @@ export async function generateLaporanRekapPdf(
   options: {
     bulan: number;
     tahun: number;
+    periode?: 'bulanan' | 'tahunan';
     totalKaryawan: number;
     hariKerja?: number;
   }
@@ -108,13 +110,18 @@ export async function generateLaporanRekapPdf(
     'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
   ];
 
+  const isTahunan = options.periode === 'tahunan';
+  const periodeLabel = isTahunan
+    ? `Januari - Desember ${options.tahun}`
+    : `${bulanNama[options.bulan - 1]} ${options.tahun}`;
+
   const docDefinition: any = {
     pageSize: 'a4',
     pageMargins: [40, 60, 40, 60],
     content: [
       // Header
       {
-        text: 'LAPORAN REKAP KEHADIRAN BULANAN',
+        text: isTahunan ? 'LAPORAN REKAP KEHADIRAN TAHUNAN' : 'LAPORAN REKAP KEHADIRAN BULANAN',
         style: 'header',
         alignment: 'center',
         margin: [0, 0, 0, 10]
@@ -126,7 +133,7 @@ export async function generateLaporanRekapPdf(
         margin: [0, 0, 0, 20]
       },
       {
-        text: `Periode: ${bulanNama[options.bulan - 1]} ${options.tahun}`,
+        text: `Periode: ${periodeLabel}`,
         style: 'period',
         alignment: 'center',
         margin: [0, 0, 0, 20]
@@ -138,7 +145,9 @@ export async function generateLaporanRekapPdf(
         margin: [0, 0, 0, 10]
       },
       {
-        text: options.hariKerja !== undefined ? `Hari Kerja Bulanan: ${options.hariKerja} hari` : '',
+        text: isTahunan
+          ? `Hari Kerja Tahunan: ${options.hariKerja ?? 0} hari`
+          : options.hariKerja !== undefined ? `Hari Kerja Bulanan: ${options.hariKerja} hari` : '',
         style: 'subheader',
         alignment: 'right',
         margin: [0, 0, 0, 10]
@@ -147,7 +156,7 @@ export async function generateLaporanRekapPdf(
       {
         table: {
           headerRows: 1,
-          widths: ['4%', '18%', '11%', '13%', '7%', '8%', '8%', '6%', '6%', '6%', '13%'],
+          widths: ['3%', '16%', '9%', '14%', '6%', '6%', '6%', '5%', '5%', '5%', '6%', '6%'],
           body: [
             // Header row
             [
@@ -161,6 +170,7 @@ export async function generateLaporanRekapPdf(
               { text: 'Izin', style: 'tableHeader' },
               { text: 'Sakit', style: 'tableHeader' },
               { text: 'Cuti', style: 'tableHeader' },
+              { text: 'P. Dinas', style: 'tableHeader' },
               { text: 'Lembur', style: 'tableHeader' }
             ],
             // Data rows
@@ -175,6 +185,7 @@ export async function generateLaporanRekapPdf(
               { text: row.izin.toString(), alignment: 'center' },
               { text: row.sakit.toString(), alignment: 'center' },
               { text: row.cuti.toString(), alignment: 'center' },
+              { text: (row.perjalananDinas ?? 0).toString(), alignment: 'center', color: '#6d28d9' },
               { text: row.lembur.toString(), alignment: 'center', color: '#0284c4' },
             ]),
           ]
@@ -255,6 +266,7 @@ export async function generateDetailLaporanPdf(
     jabatan: string;
     bulan: number;
     tahun: number;
+    periode?: 'bulanan' | 'tahunan';
     totalHari: number;
   }
 ): Promise<void> {
@@ -263,6 +275,11 @@ export async function generateDetailLaporanPdf(
     'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
     'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
   ];
+
+  const isTahunan = options.periode === 'tahunan';
+  const periodeLabel = isTahunan
+    ? `Januari - Desember ${options.tahun}`
+    : `${bulanNama[options.bulan - 1]} ${options.tahun}`;
 
   const docDefinition: any = {
     pageSize: 'a4',
@@ -282,7 +299,7 @@ export async function generateDetailLaporanPdf(
         margin: [0, 0, 0, 20]
       },
       {
-        text: `Periode: ${bulanNama[options.bulan - 1]} ${options.tahun}`,
+        text: `Periode: ${periodeLabel}`,
         style: 'period',
         alignment: 'center',
         margin: [0, 0, 0, 10]
@@ -328,16 +345,38 @@ export async function generateDetailLaporanPdf(
               { text: 'P.Lbr', style: 'tableHeader' },
               { text: 'Status / Keterangan', style: 'tableHeader' }
             ],
-            // Data rows
-            ...data.map((row, index) => [
-              { text: (index + 1).toString(), alignment: 'center' },
-              { text: row.tanggal },
-              { text: row.hari },
-              { text: formatPdfTimeCell(row.jamMasuk), alignment: 'center' },
-              { text: formatPdfTimeCell(row.jamPulang), alignment: 'center' },
-              { text: formatPdfTimeCell(row.jamPulangLembur), alignment: 'center' },
-              { text: formatStatusCell(row.status, row.keterangan, row.jamPulangLembur), style: 'tdStatus' }
-            ]),
+            // Data rows with monthly dividers
+            ...(() => {
+              let lastMonth = '';
+              const rows: any[] = [];
+              data.forEach((row, index) => {
+                const currentMonth = row.tanggal.split(' ')[1]; // "DD Mon YYYY" -> "Mon"
+                if (currentMonth !== lastMonth) {
+                  rows.push([
+                    {
+                      text: `BULAN: ${row.tanggal.split(' ').slice(1).join(' ').toUpperCase()}`,
+                      colSpan: 7,
+                      fillColor: '#f1f5f9',
+                      bold: true,
+                      fontSize: 8,
+                      color: '#475569'
+                    },
+                    {}, {}, {}, {}, {}, {}
+                  ]);
+                  lastMonth = currentMonth;
+                }
+                rows.push([
+                  { text: (index + 1).toString(), alignment: 'center', noWrap: true },
+                  { text: row.tanggal },
+                  { text: row.hari },
+                  { text: formatPdfTimeCell(row.jamMasuk), alignment: 'center' },
+                  { text: formatPdfTimeCell(row.jamPulang), alignment: 'center' },
+                  { text: formatPdfTimeCell(row.jamPulangLembur), alignment: 'center' },
+                  { text: formatStatusCell(row.status, row.keterangan, row.jamPulangLembur), style: 'tdStatus' }
+                ]);
+              });
+              return rows;
+            })()
           ]
         },
         layout: {

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authenticate, renderAuthError } from '@/lib/auth-middleware';
-import { getAttendanceSummaryByMonth, getActiveEmployees, getWorkingDaysForMonth } from '@/services/report.service';
+import { getAttendanceSummaryByMonth, getAttendanceSummaryByYear, getActiveEmployees, getWorkingDaysForMonth, getWorkingDaysForYear } from '@/services/report.service';
 import { backfillLeaveAttendanceThrottled } from '@/services/leave.service';
 
 interface LaporanRow {
@@ -15,6 +15,9 @@ interface LaporanRow {
   sakit: number;
   cuti: number;
   lembur: number;
+  libur?: number;
+  liburRutin?: number;
+  perjalananDinas?: number;
 }
 
 /**
@@ -33,8 +36,9 @@ export async function GET(request: NextRequest) {
     const url = new URL(request.url);
     const bulan = parseInt(url.searchParams.get('bulan') || '11');
     const tahun = parseInt(url.searchParams.get('tahun') || new Date().getFullYear().toString());
+    const periode = (url.searchParams.get('periode') || 'bulanan') as 'bulanan' | 'tahunan';
 
-    if (bulan < 1 || bulan > 12) {
+    if (periode === 'bulanan' && (bulan < 1 || bulan > 12)) {
       return NextResponse.json(
         { error: 'Bulan harus antara 1 dan 12' },
         { status: 400 }
@@ -44,19 +48,24 @@ export async function GET(request: NextRequest) {
     // Heal missing per-day leave attendance for already-approved requests.
     await backfillLeaveAttendanceThrottled();
 
-    const data: LaporanRow[] = await getAttendanceSummaryByMonth(bulan, tahun);
+    const data: LaporanRow[] = periode === 'tahunan'
+      ? await getAttendanceSummaryByYear(tahun)
+      : await getAttendanceSummaryByMonth(bulan, tahun);
     const employees = await getActiveEmployees();
     // Working days in the month: days that are neither routine holidays
     // (configured on the holiday management page) nor covered by any
     // admin-set holiday in the holiday management data.
-    const hariKerja = await getWorkingDaysForMonth(bulan, tahun);
+    const hariKerja = periode === 'tahunan'
+      ? await getWorkingDaysForYear(tahun)
+      : await getWorkingDaysForMonth(bulan, tahun);
 
     return NextResponse.json({
       data,
       totalKaryawan: employees.length,
       hariKerja,
-      bulan,
+      bulan: periode === 'tahunan' ? undefined : bulan,
       tahun,
+      periode,
     });
   } catch (error) {
     console.error('Error fetching rekap report:', error);

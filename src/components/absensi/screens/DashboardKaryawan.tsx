@@ -177,6 +177,7 @@ export function DashboardKaryawan({
       isTodayHoliday: boolean;
       holiday: { id: string; nama: string; jenis: string; keterangan: string | null; namaHari: string } | null;
       approvedLeaves: { id: string; jenis: 'izin' | 'sakit' | 'cuti'; tanggalMulai: string; tanggalSelesai: string }[];
+      approvedTravels: { id: string; tujuan: string; tanggalMulai: string; tanggalSelesai: string }[];
     } | null;
     isLoading: boolean;
     error: string | null;
@@ -330,15 +331,23 @@ export function DashboardKaryawan({
         </div>
       )}
       {holidayToday.data && holidayToday.data.isTodayHoliday && holidayToday.data.holiday && (
-        <div className="rounded-lg bg-blue-50 border border-blue-200 p-3 text-sm text-blue-800">
+        <div className="rounded-lg bg-red-50 border border-red-200 p-3 text-sm font-medium text-red-800">
           Hari ini Libur {holidayToday.data.holiday.nama} Kamu Tidak Wajib Melakukan Absensi
         </div>
       )}
       {holidayToday.data && !holidayToday.data.isTodayHoliday &&
         holidayToday.data.approvedLeaves &&
         holidayToday.data.approvedLeaves.length > 0 && (
-        <div className="rounded-lg bg-red-50 border border-red-200 p-3 text-sm text-red-800">
-          Hari ini Kamu mengajukan {holidayToday.data.approvedLeaves[0].jenis} Kamu Tidak Wajib Melakukan Absensi
+        <div className="rounded-lg bg-red-50 border border-red-200 p-3 text-sm font-medium text-red-800">
+          Hari ini Kamu memiliki pengajuan {holidayToday.data.approvedLeaves[0].jenis} yang sudah disetujui Kamu Tidak Wajib Melakukan Absensi
+        </div>
+      )}
+      {holidayToday.data && !holidayToday.data.isTodayHoliday &&
+        (!holidayToday.data.approvedLeaves || holidayToday.data.approvedLeaves.length === 0) &&
+        holidayToday.data.approvedTravels &&
+        holidayToday.data.approvedTravels.length > 0 && (
+        <div className="rounded-lg bg-red-50 border border-red-200 p-3 text-sm font-medium text-red-800">
+          Hari ini Kamu memiliki pengajuan perjalanan dinas yang sudah disetujui Kamu Tidak Wajib Melakukan Absensi
         </div>
       )}
 

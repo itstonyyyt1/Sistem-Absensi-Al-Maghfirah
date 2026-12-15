@@ -91,7 +91,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       );
     }
 
-    const holiday = await updateHolidayService(id, validated.data);
+    const holiday = await updateHolidayService(id, validated.data, authResult.user!.id);
 
     return NextResponse.json(holiday);
   } catch (error) {
@@ -138,7 +138,7 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
       );
     }
 
-    await deleteHolidayService(id);
+    await deleteHolidayService(id, authResult.user!.id);
 
     return NextResponse.json({ message: 'Hari libur berhasil dihapus' });
   } catch (error) {

@@ -328,6 +328,12 @@ export const meApi = {
           tanggalMulai: string;
           tanggalSelesai: string;
         }[];
+        approvedTravels: {
+          id: string;
+          tujuan: string;
+          tanggalMulai: string;
+          tanggalSelesai: string;
+        }[];
       };
     }>('/me/holiday-today');
   },
@@ -453,6 +459,7 @@ export const attendanceApi = {
       lembur: number;
       libur: number;
       liburRutin: number;
+      perjalananDinas: number;
     }>(url);
   },
 };
@@ -581,14 +588,14 @@ export const adminLeaveRequestApi = {
     if (params?.employeeId) searchParams.append('employeeId', params.employeeId);
     if (params?.page) searchParams.append('page', params.page.toString());
     if (params?.limit) searchParams.append('limit', params.limit.toString());
-    
+
     const url = `/admin/leave-requests${searchParams.toString() ? `?${searchParams.toString()}` : ''}`;
-    return fetchAPI<{ 
-      data: any[]; 
-      total: number; 
-      page: number; 
+    return fetchAPI<{
+      data: any[];
+      total: number;
+      page: number;
       limit: number;
-      totalPages: number 
+      totalPages: number
     }>(url);
   },
 
@@ -602,8 +609,8 @@ export const adminLeaveRequestApi = {
     status: 'approved' | 'rejected';
     catatanAdmin?: string;
   }) => {
-    return fetchAPI<{ 
-      message: string; 
+    return fetchAPI<{
+      message: string;
       data: any;
     }>(`/admin/leave-requests/${id}`, {
       method: 'PUT',
@@ -615,6 +622,114 @@ export const adminLeaveRequestApi = {
   delete: async (id: string) => {
     return fetchAPI<{ message: string }>(`/admin/leave-requests/${id}`, {
       method: 'DELETE',
+    });
+  },
+};
+
+/**
+ * Travel (Business Trip) Request API helpers (for karyawan)
+ */
+export const perjalananDinasApi = {
+  /** Get own travel requests with optional filtering */
+  getMyRequests: async (params?: {
+    status?: 'pending' | 'disetujui' | 'ditolak';
+    page?: number;
+    limit?: number;
+  }) => {
+    const searchParams = new URLSearchParams();
+    if (params?.status) searchParams.append('status', params.status);
+    if (params?.page) searchParams.append('page', params.page.toString());
+    if (params?.limit) searchParams.append('limit', params.limit.toString());
+
+    const url = `/perjalanan-dinas${searchParams.toString() ? `?${searchParams.toString()}` : ''}`;
+    return fetchAPI<{
+      data: any[];
+      total: number;
+      page: number;
+      limit: number;
+      totalPages: number
+    }>(url);
+  },
+
+  /** Get own travel request by ID */
+  getById: async (id: string) => {
+    return fetchAPI<{ data: any }>(`/me/perjalanan-dinas/${id}`);
+  },
+
+  /** Create new travel request */
+  create: async (data: {
+    tujuan: string;
+    alasan: string;
+    lampiranUrl?: string;
+    tanggalMulai: string | Date;
+    tanggalSelesai: string | Date;
+  }) => {
+    const normalizedData = {
+      ...data,
+      tanggalMulai: data.tanggalMulai instanceof Date ? data.tanggalMulai.toISOString() : data.tanggalMulai,
+      tanggalSelesai: data.tanggalSelesai instanceof Date ? data.tanggalSelesai.toISOString() : data.tanggalSelesai,
+    };
+    return fetchAPI<{
+      message: string;
+      data: any;
+    }>(`/perjalanan-dinas`, {
+      method: 'POST',
+      body: JSON.stringify(normalizedData),
+    });
+  },
+
+  /** Delete own pending travel request */
+  delete: async (id: string) => {
+    return fetchAPI<{ message: string }>(`/me/perjalanan-dinas/${id}`, {
+      method: 'DELETE',
+    });
+  },
+};
+
+/**
+ * Admin Travel (Business Trip) Request API helpers
+ */
+export const adminPerjalananDinasApi = {
+  /** Get all travel requests (admin only) with filtering */
+  getAll: async (params?: {
+    status?: 'pending' | 'disetujui' | 'ditolak';
+    employeeId?: string;
+    page?: number;
+    limit?: number;
+  }) => {
+    const searchParams = new URLSearchParams();
+    if (params?.status) searchParams.append('status', params.status);
+    if (params?.employeeId) searchParams.append('employeeId', params.employeeId);
+    if (params?.page) searchParams.append('page', params.page.toString());
+    if (params?.limit) searchParams.append('limit', params.limit.toString());
+
+    const url = `/admin/perjalanan-dinas${searchParams.toString() ? `?${searchParams.toString()}` : ''}`;
+    return fetchAPI<{
+      data: any[];
+      total: number;
+      page: number;
+      limit: number;
+      totalPages: number
+    }>(url);
+  },
+
+  /** Get travel request by ID (admin) */
+  getById: async (id: string) => {
+    return fetchAPI<{ data: any }>(`/admin/perjalanan-dinas/${id}`);
+  },
+
+  /** Approve/reject travel request */
+  updateStatus: async (id: string, data: {
+    status: 'disetujui' | 'ditolak';
+    catatanAdmin?: string;
+    alasanPenolakan?: string;
+  }) => {
+    return fetchAPI<{
+      message: string;
+      data: any;
+    }>(`/admin/perjalanan-dinas/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
     });
   },
 };
@@ -673,35 +788,39 @@ export const attendanceCorrectionApi = {
  * Reports API helpers (for admin)
  */
 export const reportApi = {
-  /** Get attendance summary report (rekap) by month */
-  getRekap: async (params: { bulan: number; tahun: number }) => {
+  /** Get attendance summary report (rekap) by month/year */
+  getRekap: async (params: { bulan?: number; tahun: number; periode?: 'bulanan' | 'tahunan' }) => {
     const searchParams = new URLSearchParams();
-    searchParams.append('bulan', params.bulan.toString());
+    if (params.bulan) searchParams.append('bulan', params.bulan.toString());
     searchParams.append('tahun', params.tahun.toString());
+    if (params.periode) searchParams.append('periode', params.periode);
 
     return fetchAPI<{
       data: any[];
       totalKaryawan: number;
       hariKerja: number;
-      bulan: number;
+      bulan?: number;
       tahun: number;
+      periode?: 'bulanan' | 'tahunan';
     }>(`/admin/reports/rekap?${searchParams.toString()}`, {
       method: 'GET',
     });
   },
 
   /** Get detailed attendance report for a specific employee */
-  getDetail: async (params: { employeeId: string; bulan: number; tahun: number }) => {
+  getDetail: async (params: { employeeId: string; bulan?: number; tahun: number; periode?: 'bulanan' | 'tahunan' }) => {
     const searchParams = new URLSearchParams();
-    searchParams.append('bulan', params.bulan.toString());
+    if (params.bulan) searchParams.append('bulan', params.bulan.toString());
     searchParams.append('tahun', params.tahun.toString());
+    if (params.periode) searchParams.append('periode', params.periode);
 
     return fetchAPI<{
       data: any[];
       totalHari: number;
       karyawan: { id: string; nama: string; nip: string; jabatan: string };
-      bulan: number;
+      bulan?: number;
       tahun: number;
+      periode?: 'bulanan' | 'tahunan';
     }>(`/admin/reports/detail/${params.employeeId}?${searchParams.toString()}`);
   },
 

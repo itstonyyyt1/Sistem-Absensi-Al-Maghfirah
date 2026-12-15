@@ -96,7 +96,12 @@ model employees {
   holiday_sync_logs       holiday_sync_logs[]
   leave_requests          leave_requests[]         @relation("employee_leave_requests")
   approved_leave_requests leave_requests[]         @relation("approvedBy_leave_requests")
+  cancelled_leave_requests leave_requests[]        @relation("LeaveRequestCancelledBy")
+  travel_dinas_requests   perjalanan_dinas_requests[] @relation("employee_travel_dinas_requests")
+  approved_travel_dinas   perjalanan_dinas_requests[] @relation("approvedBy_travel_dinas_requests")
+  cancelled_travel_dinas  perjalanan_dinas_requests[] @relation("TravelRequestCancelledBy")
   quiz_submissions        quiz_submissions[]
+  request_attachments     request_attachments[]
   sessions                sessions[]
   work_schedules          work_schedules[]
 
@@ -139,6 +144,37 @@ model holidays {
   source         String?
 }
 
+model perjalanan_dinas_requests {
+  id              String     @id @default(cuid())
+  employeeId      String
+  approvedById    String?
+  tujuan          String
+  alasan          String
+  lampiranUrl     String?
+  status          String     @default("pending")
+  catatanAdmin    String?
+  alasanPenolakan String?
+  tanggalMulai    DateTime
+  tanggalSelesai  DateTime
+  durasiHari      Int
+  approvedAt      DateTime?
+  // NEW: Cancellation fields (Opsi A)
+  dibatalkanOlehId String?              @map("dibatalkan_oleh_id")
+  dibatalkanOleh   employees?            @relation("TravelRequestCancelledBy", fields: [dibatalkanOlehId], references: [id], onDelete: SetNull)
+  dibatalkanPada   DateTime?             @map("dibatalkan_pada")
+  alasanPembatalan String?              @map("alasan_pembatalan")
+  deletedAt       DateTime?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+  employee        employees  @relation("employee_travel_dinas_requests", fields: [employeeId], references: [id])
+  approvedBy      employees? @relation("approvedBy_travel_dinas_requests", fields: [approvedById], references: [id])
+
+  @@index([status])
+  @@index([employeeId, status])
+  @@index([employeeId, tanggalMulai])
+  @@index([dibatalkanPada])
+}
+
 model leave_requests {
   id             String     @id @default(cuid())
   employeeId     String
@@ -152,6 +188,11 @@ model leave_requests {
   status         String     @default("pending")
   catatanAdmin   String?
   approvedAt     DateTime?
+  // NEW: Cancellation fields (Opsi A)
+  dibatalkanOlehId String?              @map("dibatalkan_oleh_id")
+  dibatalkanOleh   employees?            @relation("LeaveRequestCancelledBy", fields: [dibatalkanOlehId], references: [id], onDelete: SetNull)
+  dibatalkanPada   DateTime?             @map("dibatalkan_pada")
+  alasanPembatalan String?              @map("alasan_pembatalan")
   deletedAt      DateTime?
   createdAt      DateTime   @default(now())
   updatedAt      DateTime   @updatedAt
@@ -161,6 +202,7 @@ model leave_requests {
 
   @@index([status])
   @@index([employeeId, status])
+  @@index([dibatalkanPada])
 }
 
 model quiz_submissions {
@@ -242,6 +284,20 @@ model holiday_sync_logs {
 
   @@index([action, createdAt])
   @@index([year])
+}
+
+model request_attachments {
+  id         String   @id @default(cuid())
+  uploaderId String
+  fileName   String
+  mimeType   String
+  sizeBytes  Int
+  data       Bytes
+  createdAt  DateTime @default(now())
+
+  uploader employees @relation(fields: [uploaderId], references: [id], onDelete: Cascade)
+
+  @@index([uploaderId])
 }
 
 model sessions {

@@ -97,6 +97,18 @@ export async function getWorkingDaysForMonth(bulan: number, tahun: number): Prom
   return workingDays;
 }
 
+/**
+ * Count working days in the full year (Jan 1 - Dec 31), summing the same
+ * per-month working-day logic as getWorkingDaysForMonth: calendar days that
+ * are NOT a routine holiday day and NOT covered by any admin-set holiday.
+ */
+export async function getWorkingDaysForYear(tahun: number): Promise<number> {
+  const months = await Promise.all(
+    Array.from({ length: 12 }, (_, i) => getWorkingDaysForMonth(i + 1, tahun))
+  );
+  return months.reduce((sum, days) => sum + days, 0);
+}
+
 // Jakarta is UTC+7
 const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
 
@@ -143,13 +155,74 @@ function formatDuration(totalMinutes: number | null): string {
 }
 
 /**
- * Get monthly attendance summary (Laporan Rekap) for admin
- * Returns summary of each employee's attendance for a given month
+ * Get annual attendance summary for admin
+ * Aggregates all monthly reports for the year
  */
-export async function getAttendanceSummaryByMonth(
-  bulan: number,
+export async function getAttendanceSummaryByYear(tahun: number): Promise<LaporanRow[]> {
+  const allMonths = await Promise.all(
+    Array.from({ length: 12 }, (_, i) => getAttendanceSummaryByMonth(i + 1, tahun))
+  );
+
+  // Group by employee and aggregate status counts
+  const employeeMap = new Map<string, LaporanRow>();
+
+  for (const monthReports of allMonths) {
+    for (const row of monthReports) {
+      const existing = employeeMap.get(row.nip) || {
+        ...row,
+        hadir: 0,
+        terlambat: 0,
+        tidakHadir: 0,
+        izin: 0,
+        sakit: 0,
+        cuti: 0,
+        lembur: 0,
+        libur: 0,
+        liburRutin: 0,
+        perjalananDinas: 0,
+      };
+
+      existing.hadir += row.hadir;
+      existing.terlambat += row.terlambat;
+      existing.tidakHadir += row.tidakHadir;
+      existing.izin += row.izin;
+      existing.sakit += row.sakit;
+      existing.cuti += row.cuti;
+      existing.lembur += row.lembur;
+      existing.libur = (existing.libur || 0) + (row.libur || 0);
+      existing.liburRutin = (existing.liburRutin || 0) + (row.liburRutin || 0);
+      existing.perjalananDinas = (existing.perjalananDinas || 0) + (row.perjalananDinas || 0);
+
+      employeeMap.set(row.nip, existing);
+    }
+  }
+
+  return Array.from(employeeMap.values()).map((row, index) => ({ ...row, id: index + 1 }));
+}
+
+/**
+ * Get annual detailed attendance for a specific employee
+ */
+export async function getAttendanceDetailByEmployeeYear(
+  employeeId: string,
   tahun: number
-): Promise<LaporanRow[]> {
+): Promise<DetailLaporanRow[]> {
+  const allMonthsDetail = await Promise.all(
+    Array.from({ length: 12 }, (_, i) => getAttendanceDetailByEmployee(employeeId, i + 1, tahun))
+  );
+
+  // Flatten and filter/sort as needed
+  const flattened = allMonthsDetail.flat();
+  // Filter out records if unnecessary, but here we want the full year's detail.
+  // The sorting will be done in the frontend or we can ensure it here.
+  return flattened;
+}
+
+/**
+ * Get monthly attendance summary for admin (Laporan Rekap Kehadiran)
+ * Returns aggregated status counts per employee for a given month
+ */
+export async function getAttendanceSummaryByMonth(bulan: number, tahun: number): Promise<LaporanRow[]> {
   const db = getDb();
   // Get all active employees (karyawan only)
   const employees = await db.employees.findMany({
@@ -213,6 +286,7 @@ export async function getAttendanceSummaryByMonth(
     statusMap.set('lembur', 0);
     statusMap.set('libur', 0);
     statusMap.set('libur-rutin', 0);
+    statusMap.set('perjalanan-dinas', 0);
     attendanceCounts.set(emp.id, statusMap);
   }
 
@@ -263,6 +337,7 @@ export async function getAttendanceSummaryByMonth(
         lembur: lemburCounts.get(emp.id) || 0,
         libur: counts.get('libur') || 0,
         liburRutin: routineHolidayCount,
+        perjalananDinas: counts.get('perjalanan-dinas') || 0,
       });
     }
   }

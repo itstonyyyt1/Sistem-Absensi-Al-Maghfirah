@@ -454,11 +454,13 @@ function ScreenRenderer({
     case "absensi-pulang-lembur":
       return <AbsensiScreen jenis="pulang-lembur" />;
     case "pengajuan-izin":
-      return <PengajuanScreen jenis="izin" />;
+      return <PengajuanScreen jenis="izin" onNavigate={onNavigate} />;
     case "pengajuan-sakit":
-      return <PengajuanScreen jenis="sakit" />;
+      return <PengajuanScreen jenis="sakit" onNavigate={onNavigate} />;
     case "pengajuan-cuti":
-      return <PengajuanScreen jenis="cuti" />;
+      return <PengajuanScreen jenis="cuti" onNavigate={onNavigate} />;
+    case "pengajuan-perjalanan":
+      return <PengajuanScreen jenis="perjalanan" onNavigate={onNavigate} />;
     case "riwayat-kehadiran":
       return <RiwayatKehadiran />;
     case "riwayat-pengajuan":

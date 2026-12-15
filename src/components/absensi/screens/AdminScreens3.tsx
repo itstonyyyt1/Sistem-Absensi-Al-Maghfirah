@@ -49,7 +49,7 @@ import { holidayApi, scheduleApi, employeeApi, gpsApi, reportApi, routineHoliday
 import { generateLaporanRekapPdf, generateDetailLaporanPdf } from "@/services/pdf-generator.service";
 import { LeafletMap } from "../shared/LeafletMap";
 import type { ScreenId } from "../navigation";
-import { cn, formatTimeInJakarta, normalizeScheduleTime } from "@/lib/utils";
+import { cn, formatTimeInJakarta, normalizeScheduleTime, getCurrentYearInJakarta, getAvailableReportYears, getHolidayTimeStatus } from "@/lib/utils";
 
 /* =============== Manajemen Hari Libur - List =============== */
 
@@ -59,6 +59,7 @@ export function HariLiburList({
   onNavigate?: (s: ScreenId, extras?: { holidayId?: string }) => void;
 }) {
   const [showDelete, setShowDelete] = React.useState<number | null>(null);
+  const [deleteImpact, setDeleteImpact] = React.useState<{ count: number; details: any[] } | null>(null);
   const [holidays, setHolidays] = React.useState<any[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
@@ -110,6 +111,24 @@ export function HariLiburList({
     }
   };
 
+  const handleDeleteClick = async (id: number) => {
+    try {
+      // Fetch attendance impact before showing delete confirmation
+      const response = await fetch(`/api/admin/holidays/${id}/impact`);
+      if (response.ok) {
+        const impact = await response.json();
+        setDeleteImpact(impact);
+      } else {
+        setDeleteImpact({ count: 0, details: [] });
+      }
+      setShowDelete(id);
+    } catch (err: any) {
+      console.error('Failed to check delete impact:', err);
+      setDeleteImpact({ count: 0, details: [] });
+      setShowDelete(id);
+    }
+  };
+
   const stats = React.useMemo(() => {
     const stats = { nasional: 0, khusus: 0, rutin: 0 };
     holidays.forEach((h) => {
@@ -128,7 +147,7 @@ export function HariLiburList({
   return (
     <div className="space-y-6">
       {showDelete !== null && (
-        <Modal onClose={() => setShowDelete(null)}>
+        <Modal onClose={() => { setShowDelete(null); setDeleteImpact(null); }}>
           <div className="text-center">
             <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-rose-100">
               <Trash2 className="h-9 w-9 text-rose-600" />
@@ -139,9 +158,25 @@ export function HariLiburList({
             <p className="mt-1 text-sm text-slate-500">
               Hari libur akan dihapus dari sistem.
             </p>
+            {deleteImpact && deleteImpact.count > 0 && (
+              <div className="mt-4 p-4 bg-amber-50 border border-amber-200 rounded-xl text-left">
+                <div className="flex items-center gap-2 text-amber-800 mb-2">
+                  <svg className="h-5 w-5" fill="currentColor" viewBox="0 0 20 20">
+                    <path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
+                  </svg>
+                  <span className="font-bold">Perhatian: Ada Data Kehadiran Terkait</span>
+                </div>
+                <p className="text-sm text-amber-700 mb-2">
+                  Jika hari libur dihapus, tanggal tersebut akan kembali dihitung sebagai hari kerja dalam laporan.
+                </p>
+                <p className="text-sm font-semibold text-amber-800">
+                  Data kehadiran karyawan tetap tersimpan dan tidak akan terhapus.
+                </p>
+              </div>
+            )}
             <div className="mt-5 flex gap-2">
               <button
-                onClick={() => setShowDelete(null)}
+                onClick={() => { setShowDelete(null); setDeleteImpact(null); }}
                 className="flex-1 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-600"
               >
                 Batal
@@ -150,6 +185,7 @@ export function HariLiburList({
                 onClick={() => {
                   handleDelete(showDelete);
                   setShowDelete(null);
+                  setDeleteImpact(null);
                 }}
                 className="flex-1 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-rose-700"
               >
@@ -249,12 +285,18 @@ export function HariLiburList({
                       <th className="px-3 py-2.5">Nama Hari Libur</th>
                       <th className="px-3 py-2.5">Tanggal</th>
                       <th className="px-3 py-2.5">Jenis</th>
+                      <th className="px-3 py-2.5">Status</th>
                       <th className="px-3 py-2.5">Keterangan</th>
                       <th className="px-3 py-2.5 text-right">Aksi</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {holidays.map((h, i) => (
+                    {holidays.map((h, i) => {
+                      const timeStatus = getHolidayTimeStatus(h.tanggalMulai, h.tanggalSelesai);
+                      const statusColor = timeStatus === 'Mendatang' ? 'bg-blue-100 text-blue-700' :
+                                         timeStatus === 'Berlangsung' ? 'bg-emerald-100 text-emerald-700' :
+                                         'bg-slate-100 text-slate-700';
+                      return (
                       <tr key={h.id} className="hover:bg-slate-50">
                         <td className="px-3 py-3 font-medium text-slate-500">
                           {i + 1}
@@ -279,6 +321,11 @@ export function HariLiburList({
                             )}
                           >
                             {jenisLabel(h.jenis)}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3">
+                          <span className={cn("inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold", statusColor)}>
+                            {timeStatus}
                           </span>
                         </td>
                         <td className="px-3 py-3 text-slate-600">
@@ -314,7 +361,7 @@ export function HariLiburList({
                                 <OutlineActionButton
                                   icon={Trash2}
                                   tone="red"
-                                  onClick={() => setShowDelete(h.id)}
+                                  onClick={() => handleDeleteClick(h.id)}
                                 >
                                   Hapus
                                 </OutlineActionButton>
@@ -323,7 +370,8 @@ export function HariLiburList({
                           </div>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                     {holidays.length === 0 && (
                       <tr>
                         <td
@@ -580,20 +628,22 @@ export function LaporanRekap({
     (new Date().getMonth() + 1).toString(),
   );
   const [selectedTahun, setSelectedTahun] = React.useState<string>(
-    new Date().getFullYear().toString(),
+    String(getCurrentYearInJakarta()),
   );
+  const [periode, setPeriode] = React.useState<"bulanan" | "tahunan">("bulanan");
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [totalKaryawan, setTotalKaryawan] = React.useState(0);
   const [hariKerja, setHariKerja] = React.useState<number | null>(null);
 
-  const fetchData = async () => {
+  const fetchData = React.useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const result = await reportApi.getRekap({
         bulan: parseInt(selectedBulan),
         tahun: parseInt(selectedTahun),
+        periode,
       });
       setData(result.data);
       setTotalKaryawan(result.totalKaryawan);
@@ -603,17 +653,21 @@ export function LaporanRekap({
     } finally {
       setLoading(false);
     }
-  };
+  }, [selectedBulan, selectedTahun, periode]);
 
+  // Muat ulang data saat pertama kali dibuka dan saat filter berubah
+  // (termasuk peralihan Periode Bulanan/Tahunan, agar rekap tahunan
+  // memuat data Januari - Desember, bukan hanya bulan berjalan).
   React.useEffect(() => {
     fetchData();
-  }, []);
+  }, [fetchData]);
 
   const handleExportPdf = async () => {
     if (data.length === 0) return;
     generateLaporanRekapPdf(data, {
       bulan: parseInt(selectedBulan),
       tahun: parseInt(selectedTahun),
+      periode,
       totalKaryawan,
       hariKerja: hariKerja ?? undefined,
     });
@@ -685,29 +739,60 @@ export function LaporanRekap({
                 </p>
               </div>
               <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
-                <div className="flex-1">
-                  <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Bulan
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Periode
                   </label>
-                  <SelectInput
-                    value={selectedBulan}
-                    onChange={(v) => setSelectedBulan(v)}
-                    options={[
-                      { value: "1", label: "Januari" },
-                      { value: "2", label: "Februari" },
-                      { value: "3", label: "Maret" },
-                      { value: "4", label: "April" },
-                      { value: "5", label: "Mei" },
-                      { value: "6", label: "Juni" },
-                      { value: "7", label: "Juli" },
-                      { value: "8", label: "Agustus" },
-                      { value: "9", label: "September" },
-                      { value: "10", label: "Oktober" },
-                      { value: "11", label: "November" },
-                      { value: "12", label: "Desember" },
-                    ]}
-                  />
+                  <div className="flex overflow-hidden rounded-xl border border-slate-200 bg-slate-100 p-1">
+                    <button
+                      onClick={() => setPeriode("bulanan")}
+                      className={cn(
+                        "rounded-lg px-4 py-2 text-xs font-bold transition-colors",
+                        periode === "bulanan"
+                          ? "bg-white text-emerald-600 shadow-sm"
+                          : "text-slate-500 hover:text-slate-700",
+                      )}
+                    >
+                      Bulanan
+                    </button>
+                    <button
+                      onClick={() => setPeriode("tahunan")}
+                      className={cn(
+                        "rounded-lg px-4 py-2 text-xs font-bold transition-colors",
+                        periode === "tahunan"
+                          ? "bg-white text-emerald-600 shadow-sm"
+                          : "text-slate-500 hover:text-slate-700",
+                      )}
+                    >
+                      Tahunan
+                    </button>
+                  </div>
                 </div>
+                {periode === "bulanan" && (
+                  <div className="flex-1">
+                    <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Bulan
+                    </label>
+                    <SelectInput
+                      value={selectedBulan}
+                      onChange={(v) => setSelectedBulan(v)}
+                      options={[
+                        { value: "1", label: "Januari" },
+                        { value: "2", label: "Februari" },
+                        { value: "3", label: "Maret" },
+                        { value: "4", label: "April" },
+                        { value: "5", label: "Mei" },
+                        { value: "6", label: "Juni" },
+                        { value: "7", label: "Juli" },
+                        { value: "8", label: "Agustus" },
+                        { value: "9", label: "September" },
+                        { value: "10", label: "Oktober" },
+                        { value: "11", label: "November" },
+                        { value: "12", label: "Desember" },
+                      ]}
+                    />
+                  </div>
+                )}
                 <div className="flex-1">
                   <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
                     Tahun
@@ -715,11 +800,7 @@ export function LaporanRekap({
                   <SelectInput
                     value={selectedTahun}
                     onChange={(v) => setSelectedTahun(v)}
-                    options={[
-                      { value: "2026", label: "2026" },
-                      { value: "2025", label: "2025" },
-                      { value: "2024", label: "2024" },
-                    ]}
+                    options={getAvailableReportYears().map((y) => ({ value: String(y), label: String(y) }))}
                   />
                 </div>
               </div>
@@ -770,7 +851,7 @@ export function LaporanRekap({
               Laporan Rekap Kehadiran Karyawan
             </p>
             <p className="text-xs text-slate-500">
-              Periode: {getBulanNama(selectedBulan)} {selectedTahun}
+              Periode: {periode === "tahunan" ? `Januari - Desember ${selectedTahun}` : `${getBulanNama(selectedBulan)} ${selectedTahun}`}
             </p>
           </div>
         </CardBody>
@@ -803,6 +884,7 @@ export function LaporanRekap({
                   <th className="px-3 py-2.5 text-center">Izin</th>
                   <th className="px-3 py-2.5 text-center">Sakit</th>
                   <th className="px-3 py-2.5 text-center">Cuti</th>
+                  <th className="px-3 py-2.5 text-center">P. Dinas</th>
                   <th className="px-3 py-2.5 text-center">Lembur</th>
                 </tr>
               </thead>
@@ -836,6 +918,9 @@ export function LaporanRekap({
                       <td className="px-3 py-3 text-center text-slate-700">
                         {l.cuti}
                       </td>
+                      <td className="px-3 py-3 text-center font-bold text-violet-700">
+                        {l.perjalananDinas ?? 0}
+                      </td>
                       <td className="px-3 py-3 text-center font-bold text-blue-700">
                         {l.lembur}
                       </td>
@@ -844,7 +929,7 @@ export function LaporanRekap({
                 ) : (
                   <tr>
                     <td
-                      colSpan={11}
+                      colSpan={12}
                       className="px-3 py-10 text-center text-slate-500"
                     >
                       {loading
@@ -1073,7 +1158,7 @@ export function GpsForm({
 
   // Form state
   const [nama, setNama] = React.useState("");
-  const [radius, setRadius] = React.useState(100);
+  const [radius, setRadius] = React.useState("100");
   const [latitude, setLatitude] = React.useState("");
   const [longitude, setLongitude] = React.useState("");
 
@@ -1112,11 +1197,16 @@ export function GpsForm({
     setError(null);
 
     try {
+      const radiusNum = parseInt(radius, 10);
+      if (isNaN(radiusNum) || radiusNum < 10 || radiusNum > 10000) {
+        setError("Radius harus antara 10 dan 10000 meter.");
+        return;
+      }
       const data = {
         nama,
         latitude: parseFloat(latitude),
         longitude: parseFloat(longitude),
-        radius,
+        radius: radiusNum,
         isActive: true,
       };
 
@@ -1246,7 +1336,7 @@ export function GpsForm({
                     icon={Navigation}
                     type="number"
                     value={radius}
-                    onChange={(e) => setRadius(parseInt(e.target.value) || 100)}
+                    onChange={(e) => setRadius(e.target.value)}
                     required
                   />
                 </Field>
@@ -1280,7 +1370,7 @@ export function GpsForm({
                   <LeafletMap
                     latitude={parseFloat(currentLatitude)}
                     longitude={parseFloat(currentLongitude)}
-                    radius={radius}
+                    radius={parseInt(radius, 10) || 100}
                     onMapClick={handleMapClick}
                     readonly={false}
                     height="280px"
@@ -2637,6 +2727,21 @@ const DETAIL_STATUS_COLOR: Record<
     cls: "bg-rose-100 text-rose-700",
     textCls: "text-rose-600 font-semibold",
   },
+  "perjalanan-dinas": {
+    label: "Perjalanan Dinas",
+    cls: "bg-violet-100 text-violet-700",
+    textCls: "text-violet-600 font-semibold",
+  },
+  disetujui: {
+    label: "Disetujui",
+    cls: "bg-emerald-100 text-emerald-700",
+    textCls: "text-slate-500",
+  },
+  ditolak: {
+    label: "Ditolak",
+    cls: "bg-rose-100 text-rose-700",
+    textCls: "text-slate-500",
+  },
   pending: {
     label: "Menunggu",
     cls: "bg-blue-100 text-blue-700",
@@ -2652,6 +2757,11 @@ const DETAIL_STATUS_COLOR: Record<
     cls: "bg-rose-100 text-rose-700",
     textCls: "text-slate-500",
   },
+  dibatalkan: {
+    label: "Dibatalkan",
+    cls: "bg-amber-100 text-amber-700",
+    textCls: "text-slate-500",
+  },
   aktif: {
     label: "Aktif",
     cls: "bg-emerald-100 text-emerald-700",
@@ -2664,34 +2774,65 @@ const DETAIL_STATUS_COLOR: Record<
   },
 };
 
+/**
+ * Status dasar hari kerja: hadir tepat waktu ("hadir") atau masuk
+ * terlambat ("terlambat"). Pada Detail Laporan keduanya tampil dengan
+ * badge "Hadir"; perbedaan terlihat di keterangan di bawah badge
+ * ("Tepat Waktu" vs "Terlambat").
+ */
+function detailPresentation(
+  status: StatusType,
+  lembur: string | null | undefined,
+  keterangan: string,
+): { label: string; cls: string; text: string | null } {
+  if (status === "hadir" || status === "terlambat") {
+    const label = lembur ? "Hadir, Lembur" : "Hadir";
+    const text = status === "terlambat" ? "Terlambat" : "Tepat Waktu";
+    return {
+      label,
+      cls: "bg-emerald-100 text-emerald-700",
+      text,
+    };
+  }
+  const m = DETAIL_STATUS_COLOR[status];
+  return { label: m?.label ?? status, cls: m?.cls ?? "bg-gray-100 text-gray-700", text: keterangan || null };
+}
+
 function DetailStatusBadge({
   status,
   lembur,
+  keterangan = "",
 }: {
   status: StatusType;
   lembur?: string | null;
+  keterangan?: string;
 }) {
-  const m = DETAIL_STATUS_COLOR[status] ?? {
-    label: "Status Tidak Diketahui",
-    cls: "bg-gray-100 text-gray-700",
-    textCls: "text-slate-500",
-  };
-  // Status gabungan: hari dengan absensi reguler (hadir/terlambat) yang
-  // memiliki jamPulangLembur tampil "Hadir, Lembur" / "Terlambat, Lembur".
-  // Baris historis berstatus dasar 'lembur' tetap tampil "Lembur".
-  const label =
-    lembur && (status === "hadir" || status === "terlambat")
-      ? `${m.label}, Lembur`
-      : m.label;
+  const p = detailPresentation(status, lembur, keterangan);
   return (
-    <span
-      className={cn(
-        "inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-bold",
-        m.cls,
-      )}
-    >
-      {label}
-    </span>
+    <div className="flex flex-col gap-1">
+      <span
+        className={cn(
+          "inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-bold",
+          p.cls,
+        )}
+      >
+        {p.label}
+      </span>
+      {p.text ? (
+        <span
+          className={cn(
+            "text-xs",
+            status === "terlambat"
+              ? "text-violet-600 font-semibold"
+              : status === "hadir"
+                ? "text-emerald-600 font-semibold"
+                : DETAIL_STATUS_COLOR[status]?.textCls ?? "text-slate-500",
+          )}
+        >
+          {p.text}
+        </span>
+      ) : null}
+    </div>
   );
 }
 
@@ -2711,8 +2852,9 @@ export function DetailLaporanPerkaryawan({
     (new Date().getMonth() + 1).toString(),
   );
   const [selectedTahun, setSelectedTahun] = React.useState<string>(
-    new Date().getFullYear().toString(),
+    String(getCurrentYearInJakarta()),
   );
+  const [periode, setPeriode] = React.useState<"bulanan" | "tahunan">("bulanan");
   const [data, setData] = React.useState<DetailLaporanRow[]>([]);
   const [totalHari, setTotalHari] = React.useState<number>(0);
   const [loading, setLoading] = React.useState(false);
@@ -2739,6 +2881,7 @@ export function DetailLaporanPerkaryawan({
         employeeId: selectedEmployeeId,
         bulan: parseInt(selectedBulan),
         tahun: parseInt(selectedTahun),
+        periode,
       });
       setData(result.data);
       setTotalHari(result.totalHari);
@@ -2755,7 +2898,7 @@ export function DetailLaporanPerkaryawan({
 
   React.useEffect(() => {
     fetchDetail();
-  }, [selectedEmployeeId, selectedBulan, selectedTahun]);
+  }, [selectedEmployeeId, selectedBulan, selectedTahun, periode]);
 
   const handleExportPdf = async () => {
     if (data.length === 0) return;
@@ -2767,6 +2910,7 @@ export function DetailLaporanPerkaryawan({
       jabatan: karyawan?.jabatan || "-",
       bulan: parseInt(selectedBulan),
       tahun: parseInt(selectedTahun),
+      periode,
       totalHari,
     });
   };
@@ -2838,48 +2982,76 @@ export function DetailLaporanPerkaryawan({
                   Filter Laporan
                 </p>
               </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <Field label="Karyawan">
-                  <SelectInput
-                    value={selectedEmployeeId}
-                    onChange={(v) => setSelectedEmployeeId(v)}
-                    options={employees.map((e) => ({
-                      value: e.id,
-                      label: `${e.nama} - ${e.nip}`,
-                    }))}
-                  />
-                </Field>
-                <Field label="Bulan" required>
-                  <SelectInput
-                    value={selectedBulan}
-                    onChange={(v) => setSelectedBulan(v)}
-                    options={[
-                      { value: "1", label: "Januari" },
-                      { value: "2", label: "Februari" },
-                      { value: "3", label: "Maret" },
-                      { value: "4", label: "April" },
-                      { value: "5", label: "Mei" },
-                      { value: "6", label: "Juni" },
-                      { value: "7", label: "Juli" },
-                      { value: "8", label: "Agustus" },
-                      { value: "9", label: "September" },
-                      { value: "10", label: "Oktober" },
-                      { value: "11", label: "November" },
-                      { value: "12", label: "Desember" },
-                    ]}
-                  />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <Field label="Karyawan">
+                    <SelectInput
+                      value={selectedEmployeeId}
+                      onChange={(v) => setSelectedEmployeeId(v)}
+                      options={employees.map((e) => ({
+                        value: e.id,
+                        label: `${e.nama} - ${e.nip}`,
+                      }))}
+                    />
+                  </Field>
+                </div>
+                <Field label="Periode">
+                  <div className="flex overflow-hidden rounded-xl border border-slate-200 bg-slate-100 p-1">
+                    <button
+                      onClick={() => setPeriode("bulanan")}
+                      className={cn(
+                        "flex-1 rounded-lg px-4 py-2 text-xs font-bold transition-colors",
+                        periode === "bulanan"
+                          ? "bg-white text-emerald-600 shadow-sm"
+                          : "text-slate-500 hover:text-slate-700",
+                      )}
+                    >
+                      Bulanan
+                    </button>
+                    <button
+                      onClick={() => setPeriode("tahunan")}
+                      className={cn(
+                        "flex-1 rounded-lg px-4 py-2 text-xs font-bold transition-colors",
+                        periode === "tahunan"
+                          ? "bg-white text-emerald-600 shadow-sm"
+                          : "text-slate-500 hover:text-slate-700",
+                      )}
+                    >
+                      Tahunan
+                    </button>
+                  </div>
                 </Field>
                 <Field label="Tahun" required>
                   <SelectInput
                     value={selectedTahun}
                     onChange={(v) => setSelectedTahun(v)}
-                    options={[
-                      { value: "2026", label: "2026" },
-                      { value: "2025", label: "2025" },
-                      { value: "2024", label: "2024" },
-                    ]}
+                    options={getAvailableReportYears().map((y) => ({ value: String(y), label: String(y) }))}
                   />
                 </Field>
+                {periode === "bulanan" && (
+                  <div className="sm:col-span-2">
+                    <Field label="Bulan" required>
+                      <SelectInput
+                        value={selectedBulan}
+                        onChange={(v) => setSelectedBulan(v)}
+                        options={[
+                          { value: "1", label: "Januari" },
+                          { value: "2", label: "Februari" },
+                          { value: "3", label: "Maret" },
+                          { value: "4", label: "April" },
+                          { value: "5", label: "Mei" },
+                          { value: "6", label: "Juni" },
+                          { value: "7", label: "Juli" },
+                          { value: "8", label: "Agustus" },
+                          { value: "9", label: "September" },
+                          { value: "10", label: "Oktober" },
+                          { value: "11", label: "November" },
+                          { value: "12", label: "Desember" },
+                        ]}
+                      />
+                    </Field>
+                  </div>
+                )}
               </div>
               <div className="mt-4 flex items-center justify-center gap-3">
                 <button
@@ -2918,7 +3090,11 @@ export function DetailLaporanPerkaryawan({
       {/* Detail table card */}
       <Card>
         <CardHeader
-          title={`Rincian Kehadiran - ${getBulanNama(selectedBulan)} ${selectedTahun}`}
+          title={
+            periode === "tahunan"
+              ? `Rincian Kehadiran - Januari - Desember ${selectedTahun}`
+              : `Rincian Kehadiran - ${getBulanNama(selectedBulan)} ${selectedTahun}`
+          }
           subtitle={
             karyawan ? `${karyawan.nama} - ${karyawan.nip} - ${karyawan.jabatan}` : "-"
           }
@@ -2944,66 +3120,74 @@ export function DetailLaporanPerkaryawan({
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {data.length > 0 ? (
-                  data.map((r, i) => (
-                    <tr
-                      key={r.id}
-                      className={cn(
-                        "hover:bg-slate-50",
-                        r.status === "libur" && "bg-emerald-50/40",
-                      )}
-                    >
-                      <td className="px-3 py-3 font-medium text-slate-500">
-                        {i + 1}
-                      </td>
-                      <td className="px-3 py-3 font-bold text-slate-900">
-                        {r.nama}
-                      </td>
-                      <td className="px-3 py-3">
-                        <div className="font-semibold text-slate-900">
-                          {r.hari}
-                        </div>
-                        <div className="text-xs text-slate-500">{r.tanggal}</div>
-                      </td>
-                      <td className="px-3 py-3 font-medium text-slate-700">
-                        {r.jamMasuk ? (
-                          formatTimeInJakarta(r.jamMasuk)
-                        ) : (
-                          <span className="text-slate-300">&ndash;</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-3 font-medium text-slate-700">
-                        {r.jamPulang ? (
-                          formatTimeInJakarta(r.jamPulang)
-                        ) : (
-                          <span className="text-slate-300">&ndash;</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-3 font-medium text-slate-700">
-                        {r.jamPulangLembur ? (
-                          formatTimeInJakarta(r.jamPulangLembur)
-                        ) : (
-                          <span className="text-slate-300">&ndash;</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-3">
-                        <div className="flex flex-col gap-1">
-                          <DetailStatusBadge
-                            status={r.status}
-                            lembur={r.jamPulangLembur}
-                          />
-                          <span
+                  (() => {
+                    let lastMonth = "";
+                    return data.map((r, i) => {
+                      // Extract month from "DD Mon YYYY" string format (e.g., "01 Jan 2026")
+                      const currentMonth = r.tanggal.split(" ")[1];
+                      const showDivider = i > 0 && currentMonth !== lastMonth;
+                      lastMonth = currentMonth;
+
+                      return (
+                        <React.Fragment key={`${r.id}-${r.tanggal}-${i}`}>
+                          {showDivider && (
+                            <tr className="bg-slate-100">
+                              <td colSpan={7} className="px-3 py-2 text-xs font-bold text-slate-600">
+                                {r.tanggal.split(" ").slice(1).join(" ")}
+                              </td>
+                            </tr>
+                          )}
+                          <tr
                             className={cn(
-                              "text-xs",
-                              DETAIL_STATUS_COLOR[r.status]?.textCls ??
-                                "text-slate-500",
+                              "hover:bg-slate-50",
+                              r.status === "libur" && "bg-emerald-50/40",
                             )}
                           >
-                            {r.keterangan}
-                          </span>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
+                            <td className="px-3 py-3 font-medium text-slate-500">
+                              {i + 1}
+                            </td>
+                            <td className="px-3 py-3 font-bold text-slate-900">
+                              {r.nama}
+                            </td>
+                            <td className="px-3 py-3">
+                              <div className="font-semibold text-slate-900">
+                                {r.hari}
+                              </div>
+                              <div className="text-xs text-slate-500">{r.tanggal}</div>
+                            </td>
+                            <td className="px-3 py-3 font-medium text-slate-700">
+                              {r.jamMasuk ? (
+                                formatTimeInJakarta(r.jamMasuk)
+                              ) : (
+                                <span className="text-slate-300">&ndash;</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-3 font-medium text-slate-700">
+                              {r.jamPulang ? (
+                                formatTimeInJakarta(r.jamPulang)
+                              ) : (
+                                <span className="text-slate-300">&ndash;</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-3 font-medium text-slate-700">
+                              {r.jamPulangLembur ? (
+                                formatTimeInJakarta(r.jamPulangLembur)
+                              ) : (
+                                <span className="text-slate-300">&ndash;</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-3">
+                              <DetailStatusBadge
+                                status={r.status}
+                                lembur={r.jamPulangLembur}
+                                keterangan={r.keterangan}
+                              />
+                            </td>
+                          </tr>
+                        </React.Fragment>
+                      );
+                    });
+                  })()
                 ) : (
                   <tr>
                     <td

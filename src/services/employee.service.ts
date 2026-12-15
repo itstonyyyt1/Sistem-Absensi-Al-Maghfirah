@@ -349,10 +349,27 @@ export async function hardDeleteEmployee(id: string): Promise<Employee> {
 
   // Run the whole cleanup in one atomic transaction so a failure mid-way
   // rolls back instead of leaving the employee behind with orphans removed.
-  // leave_requests must be physically deleted: its employeeId FK is ON DELETE
-  // RESTRICT, so any remaining row would block the final employee delete.
+  // leave_requests / perjalanan_dinas_requests must be physically deleted:
+  // their employeeId FKs are ON DELETE RESTRICT, so any remaining row would
+  // block the final employee delete. The *-by / dibatalkanOleh FKs are
+  // handled too (approvedById is RESTRICT; dibatalkanOlehId is SetNull).
+  // Corrections reference the employee via employeeId, adminId, and/or the
+  // attendance rows about to be deleted, so clear all three in one call.
+  const correctionWhere = {
+    OR: [
+      { employeeId: id },
+      { adminId: id },
+      { attendanceId: { in: attendanceIds } },
+    ],
+  };
+
   const results = await db.$transaction([
     db.leave_requests.deleteMany({
+      where: {
+        OR: [{ employeeId: id }, { approvedById: id }],
+      },
+    }),
+    db.perjalanan_dinas_requests.deleteMany({
       where: {
         OR: [{ employeeId: id }, { approvedById: id }],
       },
@@ -363,14 +380,12 @@ export async function hardDeleteEmployee(id: string): Promise<Employee> {
     db.admin_activity_logs.deleteMany({
       where: { adminId: id },
     }),
-    // corrections only if this employee actually has attendance records
-    ...(attendanceIds.length > 0
-      ? [
-          db.attendance_corrections.deleteMany({
-            where: { attendanceId: { in: attendanceIds } },
-          }),
-        ]
-      : []),
+    db.holiday_sync_logs.deleteMany({
+      where: { adminId: id },
+    }),
+    db.attendance_corrections.deleteMany({
+      where: correctionWhere,
+    }),
     db.attendances.deleteMany({
       where: { employeeId: id },
     }),

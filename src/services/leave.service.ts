@@ -1,12 +1,11 @@
 import { getDb } from '@/lib/db';
-import { getDayIndexInJakarta } from '@/lib/utils';
+import { getDayIndexInJakarta, getCurrentJakartaDateTime } from '@/lib/utils';
 import {
   CreateLeaveRequestInput,
   UpdateLeaveRequestInput,
   LeaveRequestSearchParams,
   LeaveRequestResponse,
-  LeaveJenis,
-  LeaveStatus,
+  LeaveRequestListItem,
 } from '@/validations/leave.validation';
 import { isHoliday } from '@/services/holiday.service';
 import { getEmployeeById } from '@/services/employee.service';
@@ -79,57 +78,205 @@ export async function calculateWorkingDays(tanggalMulai: Date, tanggalSelesai: D
 }
 
 /**
- * Get all leave requests for admin with pagination and filtering
+ * Maps a unified status filter to the per-table status values.
+ * Leave requests use 'approved'/'rejected' while travel (perjalanan dinas)
+ * requests use 'disetujui'/'ditolak' — 'pending' is shared by both.
  */
-export async function getAllLeaveRequests(
-  params: LeaveRequestSearchParams
-): Promise<LeaveRequestResponse> {
-  const { jenis, status, employeeId, page = 1, limit = 10 } = params;
-  const skip = (page - 1) * limit;
+function mapStatusFilter(status?: string): { leaveStatus?: string; travelStatus?: string } {
+  switch (status) {
+    case 'approved':
+    case 'disetujui':
+      return { leaveStatus: 'approved', travelStatus: 'disetujui' };
+    case 'rejected':
+    case 'ditolak':
+      return { leaveStatus: 'rejected', travelStatus: 'ditolak' };
+    case 'pending':
+      return { leaveStatus: 'pending', travelStatus: 'pending' };
+    default:
+      // No recognized filter value — return unfiltered.
+      return {};
+  }
+}
+
+/**
+ * Builds the Prisma where clause shared by leave + travel list queries
+ * (deletedAt, date range filters).
+ */
+function buildRequestDateWhere(options: {
+  month?: number;
+  year?: number;
+  startDate?: string;
+  endDate?: string;
+  extra?: Record<string, any>;
+}): any {
+  const where: any = { deletedAt: null, ...(options.extra ?? {}) };
+
+  // Date filters - filter by period of request (tanggalMulai/tanggalSelesai)
+  if (options.month && options.year) {
+    // Bounds are UTC-midnight instants of calendar days; use UTC explicitly.
+    const tanggalMulaiFilter = new Date(Date.UTC(options.year, options.month - 1, 1)); // First day of month
+    const tanggalSelesaiFilter = new Date(Date.UTC(options.year, options.month, 0)); // Last day of month (day 0 of next month)
+    where.tanggalMulai = {
+      gte: tanggalMulaiFilter,
+      lte: tanggalSelesaiFilter,
+    };
+  } else if (options.startDate || options.endDate) {
+    where.OR = [];
+    if (options.startDate) {
+      where.OR.push({ tanggalMulai: { gte: new Date(`${options.startDate}T00:00:00Z`) } });
+    }
+    if (options.endDate) {
+      where.OR.push({ tanggalSelesai: { lte: new Date(`${options.endDate}T00:00:00Z`) } });
+    }
+  }
+
+  return where;
+}
+
+/**
+ * Fetches a page of unified request rows (cuti/izin/sakit + perjalanan dinas)
+ * merged from both tables, sorted by createdAt desc, with combined totals.
+ */
+async function fetchUnifiedRequestPage(options: {
+  page: number;
+  limit: number;
+  employeeId?: string;
+  jenis?: string;
+  status?: string;
+  month?: number;
+  year?: number;
+  startDate?: string;
+  endDate?: string;
+}): Promise<LeaveRequestResponse> {
+  const {
+    page = 1,
+    limit = 10,
+    employeeId,
+    jenis,
+    status,
+    month,
+    year,
+    startDate,
+    endDate,
+  } = options;
+
   const db = getDb();
+  const { leaveStatus, travelStatus } = mapStatusFilter(status);
 
-  const where: any = {
-    deletedAt: null,
-  };
+  // A jenis filter selects exactly one table; otherwise both are queried.
+  const includeLeave = !jenis || jenis === 'izin' || jenis === 'sakit' || jenis === 'cuti';
+  const includeTravel =
+    jenis === undefined ||
+    jenis === 'perjalanan-dinas' ||
+    (jenis !== 'izin' && jenis !== 'sakit' && jenis !== 'cuti');
 
-  if (jenis) where.jenis = jenis;
-  if (status) where.status = status;
-  if (employeeId) where.employeeId = employeeId;
+  const extra: Record<string, any> = {};
+  if (employeeId) extra.employeeId = employeeId;
+  if (includeLeave && leaveStatus) extra.status = leaveStatus;
+  if (includeLeave && (jenis === 'izin' || jenis === 'sakit' || jenis === 'cuti')) {
+    extra.jenis = jenis;
+  }
 
-  const [data, total] = await Promise.all([
-    db.leave_requests.findMany({
-      skip,
-      take: limit,
-      where,
-      orderBy: { createdAt: 'desc' },
-      include: {
-        employee: {
-          select: {
-            id: true,
-            name: true,
-            nip: true,
-            jabatan: { select: { kode: true, nama: true } },
-            sisaCuti: true,
-          },
+  const leaveWhere = includeLeave
+    ? buildRequestDateWhere({ month, year, startDate, endDate, extra })
+    : null;
+
+  const travelWhere = includeTravel
+    ? buildRequestDateWhere({
+        month,
+        year,
+        startDate,
+        endDate,
+        extra: {
+          ...(employeeId ? { employeeId } : {}),
+          ...(travelStatus ? { status: travelStatus } : {}),
         },
-        approvedBy: {
-          select: {
-            id: true,
-            name: true,
+      })
+    : null;
+
+  const [leaveRows, leaveTotal, travelRows, travelTotal] = await Promise.all([
+    leaveWhere
+      ? db.leave_requests.findMany({
+          where: leaveWhere,
+          orderBy: { createdAt: 'desc' },
+          include: {
+            employee: {
+              select: {
+                id: true,
+                name: true,
+                nip: true,
+                jabatan: { select: { kode: true, nama: true } },
+                sisaCuti: true,
+              },
+            },
+            approvedBy: {
+              select: {
+                id: true,
+                name: true,
+              },
+            },
           },
-        },
-      },
-    }),
-    db.leave_requests.count({ where }),
+        })
+      : Promise.resolve([]),
+    leaveWhere
+      ? db.leave_requests.count({ where: leaveWhere })
+      : Promise.resolve(0),
+    travelWhere
+      ? db.perjalanan_dinas_requests.findMany({
+          where: travelWhere,
+          orderBy: { createdAt: 'desc' },
+          include: {
+            employee: {
+              select: {
+                id: true,
+                name: true,
+                nip: true,
+                jabatan: { select: { kode: true, nama: true } },
+                sisaCuti: true,
+              },
+            },
+            approvedBy: {
+              select: {
+                id: true,
+                name: true,
+              },
+            },
+          },
+        })
+      : Promise.resolve([]),
+    travelWhere
+      ? db.perjalanan_dinas_requests.count({ where: travelWhere })
+      : Promise.resolve(0),
   ]);
 
-  return {
-    data: data.map(item => ({
+  const total = leaveTotal + travelTotal;
+
+  const mapEmployee = (item: any) => ({
+    ...item,
+    employee: item.employee
+      ? { ...item.employee, jabatan: item.employee.jabatan?.nama ?? null }
+      : null,
+  });
+
+  const leaveMapped: LeaveRequestListItem[] = leaveRows.map(mapEmployee);
+  const travelMapped: LeaveRequestListItem[] = travelRows.map((item) =>
+    mapEmployee({
       ...item,
-      employee: item.employee
-        ? { ...item.employee, jabatan: item.employee.jabatan?.nama ?? null }
-        : null,
-    })),
+      jenis: 'perjalanan-dinas',
+      // Travel rows carry no izin-keperluan; keep the unified shape explicit.
+      izinKeperluan: null,
+    })
+  );
+
+  const merged = [...leaveMapped, ...travelMapped].sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+
+  const start = (page - 1) * limit;
+  const paged = merged.slice(start, start + limit);
+
+  return {
+    data: paged,
     total,
     page,
     limit,
@@ -138,13 +285,43 @@ export async function getAllLeaveRequests(
 }
 
 /**
- * Get leave requests for a specific employee with optional filters
+ * Get all leave requests for admin with pagination and filtering.
+ *
+ * Returns a UNIFIED list: leave requests (izin/sakit/cuti) merged with
+ * business-trip requests (perjalanan-dinas) so the admin approval screen
+ * shows every request type in one interface.
+ */
+export async function getAllLeaveRequests(
+  params: LeaveRequestSearchParams
+): Promise<LeaveRequestResponse> {
+  const { jenis, status, employeeId, page = 1, limit = 10, month, year, startDate, endDate } =
+    params;
+
+  return await fetchUnifiedRequestPage({
+    page,
+    limit,
+    employeeId,
+    jenis,
+    status,
+    month,
+    year,
+    startDate,
+    endDate,
+  });
+}
+
+/**
+ * Get leave requests for a specific employee with optional filters.
+ *
+ * Returns a UNIFIED list: leave requests (izin/sakit/cuti) merged with
+ * business-trip requests (perjalanan-dinas) so the employee "Riwayat
+ * Pengajuan" screen shows every request type.
  */
 export async function getLeaveRequestsByEmployee(
   employeeId: string,
   options?: {
-    jenis?: LeaveJenis;
-    status?: LeaveStatus;
+    jenis?: string;
+    status?: string;
     page?: number;
     limit?: number;
     month?: number;
@@ -164,74 +341,17 @@ export async function getLeaveRequestsByEmployee(
     endDate,
   } = options || {};
 
-  const db = getDb();
-
-  const where: any = {
-    employeeId,
-    deletedAt: null,
-  };
-
-  if (jenis) where.jenis = jenis;
-  if (status) where.status = status;
-
-  // Date filters - filter by period of leave request (tanggalMulai/tanggalSelesai)
-  if (month && year) {
-    // Bounds are UTC-midnight instants of calendar days; use UTC explicitly.
-    const tanggalMulaiFilter = new Date(Date.UTC(year, month - 1, 1)); // First day of month
-    const tanggalSelesaiFilter = new Date(Date.UTC(year, month, 0)); // Last day of month (day 0 of next month)
-    where.tanggalMulai = {
-      gte: tanggalMulaiFilter,
-      lte: tanggalSelesaiFilter,
-    };
-  } else if (startDate || endDate) {
-    where.OR = [];
-    if (startDate) {
-      where.OR.push({ tanggalMulai: { gte: new Date(`${startDate}T00:00:00Z`) } });
-    }
-    if (endDate) {
-      where.OR.push({ tanggalSelesai: { lte: new Date(`${endDate}T00:00:00Z`) } });
-    }
-  }
-
-  const [data, total] = await Promise.all([
-    db.leave_requests.findMany({
-      skip: (page - 1) * limit,
-      take: limit,
-      where,
-      orderBy: { createdAt: 'desc' },
-      include: {
-        employee: {
-          select: {
-            id: true,
-            name: true,
-            nip: true,
-            jabatan: { select: { kode: true, nama: true } },
-            sisaCuti: true,
-          },
-        },
-        approvedBy: {
-          select: {
-            id: true,
-            name: true,
-          },
-        },
-      },
-    }),
-    db.leave_requests.count({ where }),
-  ]);
-
-  return {
-    data: data.map(item => ({
-      ...item,
-      employee: item.employee
-        ? { ...item.employee, jabatan: item.employee.jabatan?.nama ?? null }
-        : null,
-    })),
-    total,
+  return await fetchUnifiedRequestPage({
     page,
     limit,
-    totalPages: Math.ceil(total / limit),
-  };
+    employeeId,
+    jenis,
+    status,
+    month,
+    year,
+    startDate,
+    endDate,
+  });
 }
 
 /**
@@ -362,6 +482,26 @@ export async function createLeaveRequest(
     throw new Error('Anda sudah memiliki pengajuan cuti/izin yang menunggu persetujuan untuk periode tersebut');
   }
 
+  // Block both directions: also reject leave that overlaps a pending/approved
+  // business trip request (perjalanan dinas)
+  const overlappingTrip = await db.perjalanan_dinas_requests.findFirst({
+    where: {
+      employeeId,
+      status: { in: ['pending', 'disetujui'] },
+      OR: [
+        {
+          tanggalMulai: { lte: input.tanggalSelesai },
+          tanggalSelesai: { gte: input.tanggalMulai },
+        },
+      ],
+      deletedAt: null,
+    },
+  });
+
+  if (overlappingTrip) {
+    throw new Error('Anda memiliki pengajuan perjalanan dinas untuk periode tersebut. Tidak dapat mengajukan cuti/izin.');
+  }
+
   // For cuti, check leave balance
   let durasiHari = 1;
   if (input.jenis === 'cuti') {
@@ -388,9 +528,9 @@ export async function createLeaveRequest(
     ) + 1;
   }
 
-  // For sick leave > 3 days, require doctor's note (lampiran)
-  if (input.jenis === 'sakit' && durasiHari > 3 && !input.lampiranUrl) {
-    throw new Error('Untuk izin sakit lebih dari 3 hari, lampiran surat dokter wajib diunggah');
+  // For all sick leave (tanpa batasan hari), require doctor's note (lampiran)
+  if (input.jenis === 'sakit' && !input.lampiranUrl) {
+    throw new Error('Untuk izin sakit, lampiran surat dokter wajib diunggah');
   }
 
   // Create leave request
@@ -530,6 +670,72 @@ async function ensureLeaveAttendanceForRequest(leaveRequest: any): Promise<numbe
     await db.attendances.create({ data: { employeeId, ...rec } });
   }
   return toCreate.length;
+}
+
+/**
+ * Delete per-day attendance rows created for an approved leave request when
+ * the request is later cancelled (admin "Batalkan Persetujuan").
+ *
+ * Without this, the pages that read attendances.status directly (riwayat
+ * kehadiran, monitoring, rekap bulanan, detail laporan) would keep showing
+ * the day as Izin/Sakit/Cuti even after cancellation.
+ *
+ * - Rows without check-in data (jamMasuk: null) AND without admin correction
+ *   (dikoreksi: false) are DELETED. They fall back to synthesized
+ *   "Tidak Hadir" / "Libur" / "Libur Rutin" display.
+ * - Rows WITH admin correction (dikoreksi: true) are UPDATED: status is
+ *   changed from the exemption type (izin/sakit/cuti) to 'tidak-hadir',
+ *   PRESERVING jamMasuk, jamPulang, dikoreksi, and all other fields.
+ *   This makes corrected rows appear as regular working days in reports.
+ * Idempotent. Returns the number of rows affected (deleted + updated).
+ */
+async function clearCancelledLeaveAttendance(
+  tx: any,
+  leaveRequest: {
+    employeeId: string;
+    jenis: string;
+    tanggalMulai: Date;
+    tanggalSelesai: Date;
+  }
+): Promise<number> {
+  // Same 17:00-UTC range math as ensureLeaveAttendanceForRequest
+  const start = new Date(leaveRequest.tanggalMulai);
+  const end = new Date(leaveRequest.tanggalSelesai);
+  const rangeStart = new Date(
+    Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate() - 1, 17, 0, 0, 0)
+  );
+  const rangeEnd = new Date(
+    Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate() + 1, 17, 0, 0, 0)
+  );
+
+  // 1. Delete rows without check-in and without admin correction
+  const delRes = await tx.attendances.deleteMany({
+    where: {
+      employeeId: leaveRequest.employeeId,
+      status: leaveRequest.jenis,
+      tanggal: { gte: rangeStart, lt: rangeEnd },
+      jamMasuk: null,
+      dikoreksi: false,
+      deletedAt: null,
+    },
+  });
+
+  // 2. Update status of admin-corrected rows (preserve jamMasuk/jamPulang/dikoreksi).
+  //    The keterangan is replaced with the standard "Tidak Hadir" text so the
+  //    day looks like a regular working day — no trace of the cancelled
+  //    request (e.g. "Izin - nenek saya sakit") remains in any report.
+  const updRes = await tx.attendances.updateMany({
+    where: {
+      employeeId: leaveRequest.employeeId,
+      status: leaveRequest.jenis,
+      tanggal: { gte: rangeStart, lt: rangeEnd },
+      dikoreksi: true,
+      deletedAt: null,
+    },
+    data: { status: 'tidak-hadir', keterangan: 'Tidak Hadir' },
+  });
+
+  return delRes.count + updRes.count;
 }
 
 /**
@@ -743,6 +949,166 @@ export async function deleteLeaveRequest(id: string, employeeId: string): Promis
 }
 
 /**
+ * Cancel leave request approval (Admin only) — Opsi A
+ * Sets status to 'dibatalkan', restores cuti balance if applicable,
+ * removes the per-day exemption attendance rows created at approval
+ * (so cancelled days count as regular working days: Tidak Hadir /
+ * Libur / Libur Rutin depending on the day), and writes an audit log.
+ * dibatalkanPada = getCurrentJakartaDateTime() (cancellation date =
+ * today Jakarta when admin clicks). Runs atomically in one transaction.
+ */
+export async function cancelLeaveRequestApproval(
+  id: string,
+  adminId: string,
+  input: { alasanPembatalan: string; catatanAdmin?: string }
+): Promise<any> {
+  const db = getDb();
+
+  const leaveRequest = await db.leave_requests.findUnique({
+    where: { id, deletedAt: null },
+    include: {
+      employee: {
+        select: {
+          id: true,
+          name: true,
+          nip: true,
+          jabatan: { select: { kode: true, nama: true } },
+          sisaCuti: true,
+        },
+      },
+      approvedBy: {
+        select: {
+          id: true,
+          name: true,
+        },
+      },
+    },
+  });
+
+  if (!leaveRequest) {
+    throw new Error('Pengajuan cuti tidak ditemukan');
+  }
+
+  // Only approved requests can be cancelled
+  if (leaveRequest.status !== 'approved') {
+    throw new Error('Hanya pengajuan dengan status disetujui yang dapat dibatalkan');
+  }
+
+  // Get admin info
+  const admin = await db.employees.findUnique({
+    where: { id: adminId, role: 'admin' },
+    select: {
+      id: true,
+      name: true,
+      nip: true,
+    },
+  });
+
+  if (!admin) {
+    throw new Error('Admin tidak ditemukan');
+  }
+
+  // Jakarta timestamp = effective date (Opsi A)
+  const dibatalkanPada = getCurrentJakartaDateTime();
+
+  // Store old values for audit log
+  const sisaCutiSebelum = leaveRequest.employee?.sisaCuti ?? MAX_LEAVE_DAYS_PER_YEAR;
+  let sisaCutiSetelah = sisaCutiSebelum;
+
+  // Atomic: restore cuti balance + flip status + clear exemption
+  // attendance rows + audit log — either all succeed or nothing changes.
+  let clearedAttendanceCount = 0;
+  const updatedRequest = await db.$transaction(async (tx) => {
+    // Restore cuti balance if this was a cuti request (full durasiHari restored)
+    if (leaveRequest.jenis === 'cuti') {
+      await tx.employees.update({
+        where: { id: leaveRequest.employeeId },
+        data: {
+          sisaCuti: {
+            increment: leaveRequest.durasiHari,
+          },
+        },
+      });
+      sisaCutiSetelah = sisaCutiSebelum + leaveRequest.durasiHari;
+    }
+
+    // Update leave request with cancellation fields
+    const updated = await tx.leave_requests.update({
+      where: { id },
+      data: {
+        status: 'dibatalkan',
+        dibatalkanOlehId: adminId,
+        dibatalkanPada,
+        alasanPembatalan: input.alasanPembatalan,
+        catatanAdmin: input.catatanAdmin || null,
+      },
+      include: {
+        employee: {
+          select: {
+            id: true,
+            name: true,
+            nip: true,
+            jabatan: { select: { kode: true, nama: true } },
+            sisaCuti: true,
+          },
+        },
+        approvedBy: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+      },
+    });
+
+    // Cancelled days become regular working days: remove the per-day
+    // exemption rows created at approval (preserving rows with real
+    // check-in data or admin corrections).
+    clearedAttendanceCount = await clearCancelledLeaveAttendance(tx, leaveRequest);
+
+    // Create activity log (inside the transaction so the audit trail
+    // matches the DB state)
+    await tx.admin_activity_logs.create({
+      data: {
+        adminId: admin.id,
+        actionType: 'leave_cancellation',
+        entityId: id,
+        entityType: 'LeaveRequest',
+        action: 'dibatalkan',
+        reason: input.alasanPembatalan,
+        notes: input.catatanAdmin || null,
+        metadata: JSON.stringify({
+          karyawan: {
+            id: updated.employee?.id,
+            nama: updated.employee?.name,
+            nip: updated.employee?.nip,
+            jabatan: updated.employee?.jabatan?.nama ?? null,
+          },
+          jenis: updated.jenis,
+          tanggalMulai: updated.tanggalMulai,
+          tanggalSelesai: updated.tanggalSelesai,
+          durasiHari: updated.durasiHari,
+          dibatalkanPada,
+          sisaCutiSebelum,
+          sisaCutiSetelah,
+          barisAbsensiDibersihkan: clearedAttendanceCount,
+          dibatalkanOleh: { id: admin.id, nama: admin.name, nip: admin.nip },
+        }),
+      },
+    });
+
+    return updated;
+  });
+
+  return {
+    ...updatedRequest,
+    employee: updatedRequest.employee
+      ? { ...updatedRequest.employee, jabatan: updatedRequest.employee.jabatan?.nama ?? null }
+      : undefined,
+  };
+}
+
+/**
  * Get employee's leave balance for current year
  */
 export async function getEmployeeLeaveBalance(year: number, employeeId: string): Promise<{
@@ -791,11 +1157,12 @@ export async function getEmployeeLeaveBalance(year: number, employeeId: string):
  */
 export async function getLeaveStats() {
   const db = getDb();
-  const [pendingCount, totalPendingCount, approvedCount, rejectedCount, totalCount] = await Promise.all([
+  const [pendingCount, totalPendingCount, approvedCount, rejectedCount, dibatalkanCount, totalCount] = await Promise.all([
     db.leave_requests.count({ where: { status: 'pending' } }),
     db.leave_requests.count({ where: { status: 'pending', deletedAt: null } }),
     db.leave_requests.count({ where: { status: 'approved', deletedAt: null } }),
     db.leave_requests.count({ where: { status: 'rejected', deletedAt: null } }),
+    db.leave_requests.count({ where: { status: 'dibatalkan', deletedAt: null } }),
     db.leave_requests.count({ where: { deletedAt: null } }),
   ]);
 
@@ -815,6 +1182,7 @@ export async function getLeaveStats() {
     pending: pendingCount,
     approved: approvedCount,
     rejected: rejectedCount,
+    dibatalkan: dibatalkanCount,
     byJenis: {
       izin: izinCount,
       sakit: sakitCount,

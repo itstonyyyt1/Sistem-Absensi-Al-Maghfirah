@@ -118,48 +118,27 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
               </div>
             </div>
 
-            {/* Mosque & Landscape Illustration Artboard */}
-            <div className="pointer-events-none relative mt-6 flex h-72 w-full select-none items-end justify-center sm:h-80">
-              {/* Clouds */}
-              <div className="absolute left-8 top-6 h-6 w-20 rounded-full bg-white/70 opacity-80 shadow-xs backdrop-blur-xs" />
-              <div className="absolute left-12 top-3 h-10 w-12 rounded-full bg-white/70 opacity-80" />
-              <div className="absolute right-14 top-10 h-8 w-28 rounded-full bg-white/80 opacity-80 shadow-xs" />
-              <div className="absolute right-20 top-6 h-12 w-16 rounded-full bg-white/80 opacity-80" />
+            {/* Gedung BPJS Ketenagakerjaan & Landscape Illustration */}
+            <div className="pointer-events-none relative -mb-8 -ml-8 -mr-8 mt-6 w-[calc(100%+64px)] select-none sm:-mb-12 lg:-ml-12 lg:-mr-12 lg:flex-1 lg:w-[calc(100%+96px)]">
+              {/* Soft clouds (supporting element) */}
+              <div className="absolute left-8 top-6 h-6 w-20 rounded-full bg-white/60 opacity-80" />
+              <div className="absolute left-12 top-3 h-10 w-12 rounded-full bg-white/50 opacity-80" />
+              <div className="absolute right-14 top-10 h-8 w-28 rounded-full bg-white/50 opacity-80" />
+              <div className="absolute right-20 top-6 h-12 w-16 rounded-full bg-white/40 opacity-80" />
 
-              <div className="relative z-10 flex w-full max-w-lg items-end justify-center pb-3">
+              {/* Building illustration: transparent-sky asset. Full-bleed to the
+                  panel edges and (on large two-column layouts) stretched to fill
+                  the remaining panel height via object-cover anchored at the
+                  bottom, so the building stays dominant and the waves reach the
+                  panel's bottom edge instead of reading small or cut off. */}
+              <div className="relative z-10 flex h-full w-full">
                 <img
-                  src="/mosque-photo.webp"
-                  alt="Ilustrasi Masjid Yayasan Al-Maghfirah"
-                  className="max-h-60 w-full object-contain drop-shadow-md sm:max-h-64"
+                  src="/gedung-bpjs-v5.png"
+                  alt="Ilustrasi Gedung BPJS Ketenagakerjaan"
+                  className="h-auto w-full object-bottom lg:h-full lg:object-cover"
                   draggable={false}
                 />
               </div>
-
-              {/* Foreground waves */}
-              <svg
-                className="absolute -bottom-1 left-0 z-30 h-16 w-full text-emerald-600"
-                fill="currentColor"
-                preserveAspectRatio="none"
-                viewBox="0 0 500 120"
-              >
-                <path d="M0,40 C150,110 350,10 500,70 L500,120 L0,120 Z" fill="#16a34a" />
-              </svg>
-              <svg
-                className="absolute -bottom-2 left-0 z-40 h-14 w-full text-blue-600"
-                fill="currentColor"
-                preserveAspectRatio="none"
-                viewBox="0 0 500 120"
-              >
-                <path d="M0,50 C120,0 280,100 500,20 L500,120 L0,120 Z" fill="#2563eb" />
-              </svg>
-              <svg
-                className="absolute -bottom-3 left-0 z-50 h-8 w-full text-sky-400 opacity-90"
-                fill="currentColor"
-                preserveAspectRatio="none"
-                viewBox="0 0 500 120"
-              >
-                <path d="M0,20 C180,80 320,-10 500,50 L500,120 L0,120 Z" fill="#38bdf8" />
-              </svg>
             </div>
           </section>
 

@@ -44,6 +44,7 @@ export type ScreenId =
   | "pengajuan-izin"
   | "pengajuan-sakit"
   | "pengajuan-cuti"
+  | "pengajuan-perjalanan"
   | "riwayat-kehadiran"
   | "riwayat-pengajuan"
   | "profil-saya"
@@ -86,6 +87,7 @@ const KARYAWAN_SCREEN_IDS = new Set<ScreenId>([
   "pengajuan-izin",
   "pengajuan-sakit",
   "pengajuan-cuti",
+  "pengajuan-perjalanan",
   "riwayat-kehadiran",
   "riwayat-pengajuan",
   "profil-saya",
@@ -174,6 +176,7 @@ export const KARYAWAN_NAV: NavItem[] = [
       { id: "pengajuan-izin", label: "Pengajuan Izin", icon: ChevronRight },
       { id: "pengajuan-sakit", label: "Pengajuan Sakit", icon: ChevronRight },
       { id: "pengajuan-cuti", label: "Pengajuan Cuti", icon: ChevronRight },
+      { id: "pengajuan-perjalanan", label: "Perjalanan Dinas", icon: ChevronRight },
     ],
   },
   { id: "riwayat-kehadiran", label: "Riwayat Kehadiran", icon: FileText },
@@ -383,6 +386,10 @@ export function getBreadcrumb(
       title: "Pengajuan Cuti",
       subtitle: "Ajukan cuti tahunan/melahirkan/lainnya.",
     },
+    "pengajuan-perjalanan": {
+      title: "Perjalanan Dinas",
+      subtitle: "Ajukan perjalanan dinas ke admin.",
+    },
     "riwayat-kehadiran": {
       title: "Riwayat Kehadiran",
       subtitle: "Lihat dan pantau seluruh riwayat kehadiran Anda.",
@@ -410,7 +417,7 @@ export function getBreadcrumb(
     },
     "persetujuan-pengajuan": {
       title: "Persetujuan Pengajuan",
-      subtitle: "Tinjau dan setujui/tolak pengajuan izin, sakit, dan cuti.",
+      subtitle: "Tinjau dan setujui/tolak pengajuan izin, sakit, cuti, dan perjalanan dinas.",
     },
     "koreksi-absensi": {
       title: "Koreksi Absensi",

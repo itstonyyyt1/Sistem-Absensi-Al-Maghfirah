@@ -98,12 +98,25 @@ export async function GET(request: NextRequest) {
     }
 
     // 3. Pengajuan izin/sakit/cuti yang SUDAH DISETUJUI dan mencakup
-    //    hari Jakarta ini
+    //    hari Jakarta ini. Pastikan status bukan 'dibatalkan' (jika status lain selain approved ada).
     const approvedLeaves = await db.leave_requests.findMany({
       where: {
         deletedAt: null,
         employeeId: authResult.user!.id,
         status: 'approved',
+        tanggalMulai: { lt: dayEndExclusive },
+        tanggalSelesai: { gte: dayStart },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    // 4. Pengajuan perjalanan dinas yang SUDAH DISETUJUI dan mencakup
+    //    hari Jakarta ini (status perjalanan dinas memakai 'disetujui')
+    const approvedTravels = await db.perjalanan_dinas_requests.findMany({
+      where: {
+        deletedAt: null,
+        employeeId: authResult.user!.id,
+        status: 'disetujui',
         tanggalMulai: { lt: dayEndExclusive },
         tanggalSelesai: { gte: dayStart },
       },
@@ -121,6 +134,12 @@ export async function GET(request: NextRequest) {
           jenis: l.jenis,
           tanggalMulai: l.tanggalMulai,
           tanggalSelesai: l.tanggalSelesai,
+        })),
+        approvedTravels: approvedTravels.map((t) => ({
+          id: t.id,
+          tujuan: t.tujuan,
+          tanggalMulai: t.tanggalMulai,
+          tanggalSelesai: t.tanggalSelesai,
         })),
       },
     });
