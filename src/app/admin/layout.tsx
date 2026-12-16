@@ -3,6 +3,17 @@ import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { verifyToken } from "@/lib/auth";
 import { DashboardAdmin } from "@/components/absensi/screens/DashboardAdmin";
+import type { Metadata } from "next";
+
+// The admin dashboard is login-protected app-specific content. Keep it out of
+// search index results as a defense-in-depth signal on top of robots.txt and
+// the X-Robots-Tag header on /admin/:path*.
+export const metadata: Metadata = {
+  robots: {
+    index: false,
+    follow: false,
+  },
+};
 
 export default async function AdminLayout({
   children,

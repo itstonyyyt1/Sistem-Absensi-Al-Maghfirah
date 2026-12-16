@@ -349,11 +349,25 @@ export default function AbsensiApp() {
     return () => clearInterval(heartbeatInterval);
   }, [isLoggedIn, notifyOtherTabs]);
 
-  // Show loading state while checking session
+  // Show loading state while checking session.
+  // The heading and description are server-rendered (this is the initial HTML
+  // a search engine sees on "/" without executing JS). They are also shown to
+  // users during the brief session check, so crawler content is identical to
+  // user content.
   if (isLoggedIn === null) {
     return (
-      <div className="flex h-screen w-full items-center justify-center bg-slate-100">
+      <div className="flex h-screen w-full flex-col items-center justify-center gap-4 bg-slate-100">
         <div className="animate-spin rounded-full h-12 w-12 border-4 border-emerald-500 border-t-transparent"></div>
+        <div className="px-6 text-center">
+          <h1 className="text-xl font-extrabold tracking-tight text-slate-900">
+            Sistem Absensi Yayasan Al-Maghfirah
+          </h1>
+          <p className="mt-2 max-w-md text-sm leading-relaxed text-slate-600">
+            Platform absensi karyawan Yayasan Al-Maghfirah: pencatatan
+            kehadiran harian berbasis GPS, lembur, pengajuan izin, sakit, cuti,
+            dan perjalanan dinas, serta rekap laporan kehadiran.
+          </p>
+        </div>
       </div>
     );
   }
