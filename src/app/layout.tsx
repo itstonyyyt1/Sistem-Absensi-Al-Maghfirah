@@ -74,10 +74,6 @@ export const metadata: Metadata = {
   ...(googleSiteVerification
     ? { verification: { google: googleSiteVerification } }
     : {}),
-  icons: {
-    icon: "/logo-almaghfirah.png",
-    apple: "/logo-almaghfirah.png",
-  },
 };
 
 export default function RootLayout({
