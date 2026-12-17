@@ -37,12 +37,11 @@ import { SelectInput, Dash } from "../shared/form";
 import { gpsApi } from "../shared/api";
 import {
   cn,
+  addDaysToDateString,
   formatDateWithDay,
   formatTimeInJakarta,
   getDayNameInIndonesian,
   getDayIndexInJakarta,
-  getFirstDayOfMonth,
-  getFirstDayOfNextMonth,
   getCurrentDateInJakarta,
 } from "@/lib/utils";
 
@@ -58,7 +57,6 @@ interface AttendanceRecord {
   tanggal: string;
   jamMasuk: string | null;
   jamPulang: string | null;
-  jamMasukLembur: string | null;
   jamPulangLembur: string | null;
   status: AttendanceStatus;
   keterangan?: string;
@@ -172,8 +170,6 @@ export function RiwayatKehadiran() {
   const [summaryStats, setSummaryStats] = React.useState<SummaryStats | null>(null);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [filters, setFilters] = React.useState({
-    bulan: new Date().getMonth() + 1,
-    tahun: new Date().getFullYear(),
     status: '',
     startDate: getCurrentDateInJakarta(),
     endDate: getCurrentDateInJakarta(),
@@ -204,53 +200,52 @@ export function RiwayatKehadiran() {
     fetchRegistered();
   }, []);
 
-  // Generate month/year options
-  const currentYear = new Date().getFullYear();
-  const monthOptions = Array.from({ length: 12 }, (_, i) => ({
-    value: (i + 1).toString().padStart(2, '0'),
-    label: new Date(currentYear, i, 1).toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })
-  }));
-
-  const yearOptions = Array.from({ length: 24 }, (_, i) => {
-    const year = currentYear - 10 + i;
-    return { value: year.toString(), label: year.toString() };
-  });
-
   // Fetch data
   const fetchData = React.useCallback(async () => {
     setIsLoading(true);
     setError(null);
-    
+
+    const startDate = filters.startDate.trim();
+    const endDate = filters.endDate.trim();
+
+    // Validasi rentang tanggal: kosong atau terbalik tidak memicu request.
+    if (!startDate || !endDate) {
+      setError('Pilih rentang tanggal terlebih dahulu');
+      setIsLoading(false);
+      return;
+    }
+    if (startDate > endDate) {
+      setError('Tanggal awal tidak boleh lebih besar dari tanggal akhir');
+      setIsLoading(false);
+      return;
+    }
+
     try {
-      // Calculate date range from month/year filter
-      const bulanNum = parseInt(filters.bulan.toString(), 10);
-      const tahunNum = parseInt(filters.tahun.toString(), 10);
-      
-      const startDate = filters.startDate || getFirstDayOfMonth(tahunNum, bulanNum);
-      const endDate = filters.endDate || getFirstDayOfNextMonth(tahunNum, bulanNum);
-      
-      // Fetch attendance history
+      // Fetch attendance history (endDate bersifat inklusif pada API ini)
       const params = new URLSearchParams();
       params.append('startDate', startDate);
       params.append('endDate', endDate);
       if (filters.status) params.append('status', filters.status);
       params.append('page', '1');
       params.append('limit', '50');
-      
+
       const response = await fetch(`/api/attendance/history?${params.toString()}`);
       if (!response.ok) {
         throw new Error('Gagal mengambil data riwayat');
       }
       const attendanceData: AttendanceHistoryResponse = await response.json();
       setData(attendanceData);
-      
-      // Fetch summary stats
-      const summaryResponse = await fetch(`/api/attendance/summary?bulan=${bulanNum}&tahun=${tahunNum}`);
+
+      // Fetch summary stats (endDate bersifat eksklusif: kirim hari setelah endDate)
+      const summaryParams = new URLSearchParams();
+      summaryParams.append('startDate', startDate);
+      summaryParams.append('endDate', addDaysToDateString(endDate, 1));
+      const summaryResponse = await fetch(`/api/attendance/summary?${summaryParams.toString()}`);
       if (summaryResponse.ok) {
         const statsData: SummaryStats = await summaryResponse.json();
         setSummaryStats(statsData);
       }
-      
+
       // Fetch work schedule
       const scheduleResponse = await fetch(`/api/me/schedule`);
       if (scheduleResponse.ok) {
@@ -273,8 +268,6 @@ export function RiwayatKehadiran() {
   // Reset filters
   const handleResetFilters = () => {
     setFilters({
-      bulan: new Date().getMonth() + 1,
-      tahun: new Date().getFullYear(),
       status: '',
       startDate: getCurrentDateInJakarta(),
       endDate: getCurrentDateInJakarta(),
@@ -318,7 +311,7 @@ export function RiwayatKehadiran() {
       <Card>
         <CardHeader title="Filter Data" icon={Filter} iconColor="blue" />
         <CardBody>
-          <div className="flex flex-wrap gap-3 items-center">
+          <div className="flex flex-wrap gap-3 items-center w-full">
             {/* Rentang Tanggal */}
             <input
               type="date"
@@ -332,20 +325,6 @@ export function RiwayatKehadiran() {
               value={filters.endDate}
               onChange={(e) => setFilters(f => ({ ...f, endDate: e.target.value }))}
               className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-            />
-            {/* Bulan */}
-            <SelectInput
-              value={filters.bulan.toString().padStart(2, '0')}
-              onChange={(v) => setFilters(f => ({ ...f, bulan: parseInt(v), startDate: '', endDate: '' }))}
-              options={monthOptions}
-              className="w-32"
-            />
-            {/* Tahun */}
-            <SelectInput
-              value={filters.tahun.toString()}
-              onChange={(v) => setFilters(f => ({ ...f, tahun: parseInt(v), startDate: '', endDate: '' }))}
-              options={yearOptions}
-              className="w-24"
             />
             {/* Status */}
             <SelectInput
@@ -411,7 +390,6 @@ export function RiwayatKehadiran() {
                       <th className="px-4 py-2.5">Jadwal Kerja</th>
                       <th className="px-4 py-2.5">Jam Masuk</th>
                       <th className="px-4 py-2.5">Jam Pulang</th>
-                      <th className="px-4 py-2.5">Masuk Lembur</th>
                       <th className="px-4 py-2.5">Pulang Lembur</th>
                       <th className="px-4 py-2.5 text-right">Status</th>
                     </tr>
@@ -452,9 +430,6 @@ export function RiwayatKehadiran() {
                           </td>
                           <td className="px-4 py-3 font-medium text-slate-700">
                             {r.jamPulang ? formatTimeInJakarta(r.jamPulang) : <Dash />}
-                          </td>
-                          <td className="px-4 py-3 font-medium text-slate-700">
-                            {r.jamMasukLembur ? formatTimeInJakarta(r.jamMasukLembur) : <Dash />}
                           </td>
                           <td className="px-4 py-3 font-medium text-slate-700">
                             {r.jamPulangLembur ? formatTimeInJakarta(r.jamPulangLembur) : <Dash />}
@@ -540,11 +515,6 @@ export function RiwayatKehadiran() {
                 <InfoRow
                   label="Jam Pulang"
                   value={selectedRecord.jamPulang ? formatTimeInJakarta(selectedRecord.jamPulang) : <Dash />}
-                  icon={Clock}
-                />
-                <InfoRow
-                  label="Jam Masuk Lembur"
-                  value={selectedRecord.jamMasukLembur ? formatTimeInJakarta(selectedRecord.jamMasukLembur) : <Dash />}
                   icon={Clock}
                 />
                 <InfoRow
@@ -794,7 +764,7 @@ export function RiwayatPengajuan() {
         <KpiCard label="Menunggu" value={stats.pending} icon={Clock} tone="amber" />
         <KpiCard label="Disetujui" value={stats.approved} icon={CalendarCheck} tone="green" />
         <KpiCard label="Ditolak" value={stats.rejected} icon={XCircle} tone="red" />
-        <KpiCard label="Dibatalkan" value={stats.dibatalkan} icon={AlertTriangle} tone="amber" />
+        <KpiCard label="Dibatalkan" value={stats.dibatalkan} icon={AlertTriangle} tone="slate" />
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
@@ -805,16 +775,16 @@ export function RiwayatPengajuan() {
             icon={Filter}
             iconColor="blue"
             action={
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap gap-2 items-center w-full sm:w-auto">
                 <SelectInput
-                  className="w-40"
+                  className="w-full sm:w-40"
                   value={filters.jenis}
                   onChange={(v) => setFilters(f => ({ ...f, jenis: v, page: 1 }))}
                   placeholder="Semua Jenis"
                   options={[{ value: "", label: "Semua Jenis" }, { value: "izin", label: "Izin" }, { value: "sakit", label: "Sakit" }, { value: "cuti", label: "Cuti" }, { value: "perjalanan-dinas", label: "Perjalanan Dinas" }]}
                 />
                 <SelectInput
-                  className="w-40"
+                  className="w-full sm:w-40"
                   value={filters.status}
                   onChange={(v) => setFilters(f => ({ ...f, status: v, page: 1 }))}
                   placeholder="Semua Status"

@@ -49,7 +49,7 @@ export function TextInput({
       )}
       <input
         className={cn(
-          "block w-full rounded-xl border border-slate-300 bg-white py-3 pr-4 text-sm transition-colors placeholder:text-slate-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500",
+          "block w-full rounded-xl border border-slate-300 bg-white py-3 pr-4 text-base text-slate-800 sm:text-sm transition-colors placeholder:text-slate-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500",
           Icon ? "pl-11" : "pl-4",
           readOnly && "bg-slate-50 text-slate-600",
           className,
@@ -93,7 +93,7 @@ export function SelectInput({
     <div className="relative">
       <select
         className={cn(
-          "block w-full appearance-none rounded-xl border border-slate-300 bg-white py-3 pr-10 pl-4 text-sm font-medium text-slate-700 transition-colors focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500",
+          "block w-full appearance-none rounded-xl border border-slate-300 bg-white py-3 pr-10 pl-4 text-base font-medium text-slate-700 sm:text-sm transition-colors focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500",
           disabled && "cursor-not-allowed opacity-50",
           className,
         )}
@@ -137,7 +137,7 @@ export function TextArea({
   return (
     <textarea
       className={cn(
-        "block w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm transition-colors placeholder:text-slate-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500",
+        "block w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-base text-slate-800 sm:text-sm transition-colors placeholder:text-slate-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500",
         className,
       )}
       value={isControlled ? value : undefined}

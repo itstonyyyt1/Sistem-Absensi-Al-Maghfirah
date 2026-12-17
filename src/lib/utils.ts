@@ -324,6 +324,33 @@ export function getCurrentDateInJakarta(): string {
 }
 
 /**
+ * Add (or subtract) days to a "YYYY-MM-DD" calendar date string, computed
+ * in UTC so the result is independent of the host timezone.
+ *
+ * @param dateString Date string in YYYY-MM-DD format
+ * @param days Number of days to add (use -1 to subtract one day)
+ * @returns The shifted date as a YYYY-MM-DD string, or "" if the input is invalid
+ */
+export function addDaysToDateString(dateString: string, days: number): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateString);
+  if (!match) return "";
+  const utc = Date.UTC(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3]),
+    0,
+    0,
+    0,
+    0,
+  );
+  const shifted = new Date(utc + days * 24 * 60 * 60 * 1000);
+  const year = String(shifted.getUTCFullYear()).padStart(4, "0");
+  const month = String(shifted.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(shifted.getUTCDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+/**
  * Get holiday time status based on current Jakarta time
  * @param tanggalMulai Holiday start date (UTC midnight instant)
  * @param tanggalSelesai Holiday end date (UTC midnight instant)

@@ -239,9 +239,9 @@ export function HariLiburList({
               icon={CalendarRange}
               iconColor="blue"
               action={
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap gap-2 items-center w-full sm:w-auto">
                   <SelectInput
-                    className="w-40"
+                    className="w-full sm:w-40"
                     value={jenisFilter}
                     onChange={(val) => setJenisFilter(val as any)}
                     placeholder="Semua Jenis"
@@ -254,7 +254,7 @@ export function HariLiburList({
                     ]}
                   />
                   <SelectInput
-                    className="w-32"
+                    className="w-full sm:w-32"
                     value={yearFilter}
                     onChange={(val) => setYearFilter(val)}
                     placeholder="Tahun"
@@ -268,7 +268,7 @@ export function HariLiburList({
                   />
                   <button
                     onClick={() => onNavigate?.("tambah-hari-libur")}
-                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-blue-700"
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-blue-700 w-full sm:w-auto"
                   >
                     <Plus className="h-4 w-4" />
                     Tambah Libur
@@ -2759,7 +2759,7 @@ const DETAIL_STATUS_COLOR: Record<
   },
   dibatalkan: {
     label: "Dibatalkan",
-    cls: "bg-amber-100 text-amber-700",
+    cls: "bg-slate-100 text-slate-600",
     textCls: "text-slate-500",
   },
   aktif: {

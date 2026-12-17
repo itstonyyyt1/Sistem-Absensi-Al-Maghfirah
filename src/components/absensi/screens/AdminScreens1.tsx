@@ -3,6 +3,7 @@
 import * as React from "react";
 import {
   Users,
+  Ban,
   CheckCircle2,
   Clock,
   XCircle,
@@ -329,6 +330,7 @@ export function PersetujuanPengajuan() {
   const pendingCount = requests.filter(r => r.status === "pending").length;
   const approvedCount = requests.filter(r => r.status === "approved" || r.status === "disetujui").length;
   const rejectedCount = requests.filter(r => r.status === "rejected" || r.status === "ditolak").length;
+  const dibatalkanCount = requests.filter(r => r.status === "dibatalkan").length;
 
   const isTravel = selected?.jenis === "perjalanan-dinas";
 
@@ -507,10 +509,11 @@ export function PersetujuanPengajuan() {
   if (loading) {
     return (
       <div className="space-y-6">
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
           <KpiCard label="Menunggu Persetujuan" value={0} icon={Clock} tone="amber" />
           <KpiCard label="Dissetujui" value={0} icon={CheckCircle2} tone="green" />
           <KpiCard label="Ditolak" value={0} icon={XCircle} tone="red" />
+          <KpiCard label="Dibatalkan" value={0} icon={Ban} tone="slate" />
           <KpiCard label="Total Pengajuan" value={0} icon={ClipboardCheck} tone="blue" />
         </div>
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3 animate-pulse">
@@ -683,10 +686,11 @@ export function PersetujuanPengajuan() {
       )}
 
       {/* Stats */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
         <KpiCard label="Menunggu Persetujuan" value={pendingCount} icon={Clock} tone="amber" />
         <KpiCard label="Dissetujui" value={approvedCount} icon={CheckCircle2} tone="green" />
         <KpiCard label="Ditolak" value={rejectedCount} icon={XCircle} tone="red" />
+        <KpiCard label="Dibatalkan" value={dibatalkanCount} icon={Ban} tone="slate" />
         <KpiCard label="Total Pengajuan" value={total} icon={ClipboardCheck} tone="blue" />
       </div>
 
@@ -698,21 +702,23 @@ export function PersetujuanPengajuan() {
             icon={ClipboardCheck}
             iconColor="blue"
             action={
-              <SelectInput
-                className="w-40"
-                value={jenisFilter}
-                onChange={(value) => {
-                  setJenisFilter(value);
-                  setPage(1);
-                }}
-                options={[
-                  { value: "all", label: "Semua Jenis" },
-                  { value: "izin", label: "Izin" },
-                  { value: "sakit", label: "Sakit" },
-                  { value: "cuti", label: "Cuti" },
-                  { value: "perjalanan-dinas", label: "Perjalanan Dinas" },
-                ]}
-              />
+              <div className="w-full sm:w-auto">
+                <SelectInput
+                  className="w-full sm:w-40"
+                  value={jenisFilter}
+                  onChange={(value) => {
+                    setJenisFilter(value);
+                    setPage(1);
+                  }}
+                  options={[
+                    { value: "all", label: "Semua Jenis" },
+                    { value: "izin", label: "Izin" },
+                    { value: "sakit", label: "Sakit" },
+                    { value: "cuti", label: "Cuti" },
+                    { value: "perjalanan-dinas", label: "Perjalanan Dinas" },
+                  ]}
+                />
+              </div>
             }
           />
           <CardBody className="p-0">

@@ -140,8 +140,8 @@ export function AppShell({
             onNavigate={(screen) => onNavigate(screen)}
             onLogout={() => setShowLogoutConfirm(true)}
           />
-          <main className="flex flex-1 flex-col overflow-y-auto">
-            <div className="flex-1 mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+          <main className="flex flex-1 flex-col overflow-y-auto overflow-x-hidden">
+            <div className="flex-1 mx-auto w-full max-w-7xl min-w-0 px-4 py-6 sm:px-6 lg:px-8">
               {children}
             </div>
             <PageFooter />

@@ -13,7 +13,30 @@
  *  - 2026-12-12 = Sabtu  (weekday 6)
  *  - instans tersimpan 17:00 UTC 2026-12-05 (= 00:00 WIB 2026-12-06) = Minggu
  */
-import { getDayIndexInJakarta, getCurrentYearInJakarta, getAvailableReportYears, getHolidayTimeStatus } from "./utils";
+import { getDayIndexInJakarta, getCurrentYearInJakarta, getAvailableReportYears, getHolidayTimeStatus, addDaysToDateString } from "./utils";
+
+describe("addDaysToDateString", () => {
+  it("2026-12-17 + 1 hari → 2026-12-18", () => {
+    expect(addDaysToDateString("2026-12-17", 1)).toBe("2026-12-18");
+  });
+
+  it("akhir tahun: 2026-12-31 + 1 hari → 2027-01-01", () => {
+    expect(addDaysToDateString("2026-12-31", 1)).toBe("2027-01-01");
+  });
+
+  it("tahun kabisat: 2028-02-28 + 1 hari → 2028-02-29", () => {
+    expect(addDaysToDateString("2028-02-28", 1)).toBe("2028-02-29");
+  });
+
+  it("tahun biasa: 2026-02-28 + 1 hari → 2026-03-01", () => {
+    expect(addDaysToDateString("2026-02-28", 1)).toBe("2026-03-01");
+  });
+
+  it("input kosong/invalid → ''", () => {
+    expect(addDaysToDateString("", 1)).toBe("");
+    expect(addDaysToDateString("bukan-tanggal", 1)).toBe("");
+  });
+});
 
 describe("getDayIndexInJakarta", () => {
   it("tanggal kalender Senin 2026-12-07 → weekday 1 (Senin)", () => {

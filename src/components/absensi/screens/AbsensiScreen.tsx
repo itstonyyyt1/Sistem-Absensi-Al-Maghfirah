@@ -392,8 +392,14 @@ export function AbsensiScreen({ jenis }: AbsensiScreenProps) {
   const waktuJenis = JENIS_WAKTU[jenis];
   const waktuAktif = todayAttendance.data?.[waktuJenis.field];
 
+  // Check if this attendance type has already been done today
+  const isAlreadyDone = !!todayAttendance.data?.[waktuJenis.field];
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    // Guard: if already done, do nothing
+    if (isAlreadyDone) return;
     
     if (jenis === "pulang-lembur") {
       // Check-out lembur flow - quiz first (non-blocking)
@@ -1008,9 +1014,16 @@ export function AbsensiScreen({ jenis }: AbsensiScreenProps) {
             <div className="flex justify-end">
               <span className="text-xs text-slate-400">{catatan.length} / 200</span>
             </div>
-            <PrimaryButton icon={CheckCircle2} type="submit">
-              {meta.ctaLabel}
+            <PrimaryButton icon={CheckCircle2} type="submit" disabled={isAlreadyDone}>
+              {isAlreadyDone
+                ? `Absensi ${meta.label} Sudah Dilakukan`
+                : meta.ctaLabel}
             </PrimaryButton>
+            {isAlreadyDone && waktuAktif && (
+              <p className="text-xs text-slate-400">
+                Anda sudah melakukan absensi {meta.label.toLowerCase()} hari ini pukul {formatTime(waktuAktif)} WIB
+              </p>
+            )}
           </form>
         </CardBody>
       </Card>

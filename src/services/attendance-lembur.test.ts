@@ -818,4 +818,14 @@ describe('konsistensi lapisan tampilan (source-level)', () => {
     expect(src).toContain(', Lembur');
     expect(src).toContain('jamPulangLembur');
   });
+
+  test('#19: RiwayatKehadiran hanya menampilkan Pulang Lembur', () => {
+    const src = readFileSync(
+      path.resolve(process.cwd(), 'src/components/absensi/screens/RiwayatScreens.tsx'),
+      'utf8',
+    );
+    expect(src).not.toContain('jamMasukLembur');
+    expect(src).not.toContain('Masuk Lembur');
+    expect(src).toContain('jamPulangLembur');
+  });
 });

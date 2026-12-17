@@ -761,7 +761,7 @@ export function DashboardKaryawan({
                 {history.error}
               </div>
             ) : (
-              <div className="overflow-hidden">
+              <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="bg-blue-600 text-left text-xs font-bold uppercase tracking-wider text-white">

@@ -17,7 +17,6 @@ import {
   BookOpen,
   ClipboardList,
   AlertTriangle,
-  TriangleAlert,
   Timer,
   Briefcase,
 } from "lucide-react";
@@ -362,8 +361,7 @@ export function DashboardAdmin({
             <>
               <KpiCard label="Pengajuan Izin" value={leaveStats.byJenis.izin} icon={FileText} tone="blue" />
               <KpiCard label="Pengajuan Sakit" value={leaveStats.byJenis.sakit} icon={Cross} tone="green" />
-              <KpiCard label="Pengajuan Cuti" value={leaveStats.byJenis.cuti} icon={TriangleAlert} tone="blue" />
-              <KpiCard label="Dibatalkan" value={leaveStats.dibatalkan} icon={AlertTriangle} tone="amber" />
+              <KpiCard label="Pengajuan Cuti" value={leaveStats.byJenis.cuti} icon={Umbrella} tone="blue" />
             </>
           )}
           <KpiCard label="Pengajuan Perjalanan Dinas" value={kpiStats.pendingPerjalananDinas} icon={Briefcase} tone="violet" />
