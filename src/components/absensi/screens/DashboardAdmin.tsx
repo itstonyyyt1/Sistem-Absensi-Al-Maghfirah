@@ -36,7 +36,6 @@ import {
 } from "./donutChart";
 import { DateChip } from "../shared/form";
 import {
-  PENGAJUAN_LIST,
   AKTIVITAS_ABSENSI,
   STATistik_7_HARI,
 } from "../shared/data";
@@ -71,10 +70,16 @@ interface MonitoringStats {
 interface PengajuanRow {
   id: string;
   nama: string;
-  jenis: "izin" | "sakit" | "cuti";
+  jenis: "izin" | "sakit" | "cuti" | "perjalanan-dinas";
   periode: string;
   tanggalPengajuan: string;
-  status: "pending" | "approved" | "rejected";
+  status:
+    | "pending"
+    | "approved"
+    | "rejected"
+    | "disetujui"
+    | "ditolak"
+    | "dibatalkan";
   alasan?: string;
   durasiHari?: number;
 }
@@ -510,7 +515,9 @@ export function DashboardAdmin({
                                 ? "bg-amber-100 text-amber-700"
                                 : p.jenis === "sakit"
                                   ? "bg-sky-100 text-sky-700"
-                                  : "bg-blue-100 text-blue-700"
+                                  : p.jenis === "perjalanan-dinas"
+                                    ? "bg-violet-100 text-violet-700"
+                                    : "bg-blue-100 text-blue-700"
                             }`}
                           >
                             {p.jenis}
@@ -520,21 +527,7 @@ export function DashboardAdmin({
                           {p.periode || '-'}
                         </td>
                         <td className="px-4 py-3">
-                          <span
-                            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold capitalize ${
-                              p.status === "approved"
-                                ? "bg-emerald-100 text-emerald-700"
-                                : p.status === "rejected"
-                                  ? "bg-red-100 text-red-700"
-                                  : "bg-amber-100 text-amber-700"
-                            }`}
-                          >
-                            {p.status === "approved"
-                              ? "Disetujui"
-                              : p.status === "rejected"
-                                ? "Ditolak"
-                                : "Menunggu"}
-                          </span>
+                          <StatusBadge status={p.status as StatusType} />
                         </td>
                         <td className="px-4 py-3 text-slate-600">
                           {p.tanggalPengajuan || '-'}
