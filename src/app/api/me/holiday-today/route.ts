@@ -3,6 +3,7 @@ import { authenticate, renderAuthError } from '@/lib/auth-middleware';
 import { getDb } from '@/lib/db';
 import { getJakartaDayBounds, getDayIndexInJakarta, getCurrentDateInJakarta, getTodayStartInJakarta } from '@/lib/utils';
 import { DAY_NAMES_ID } from '@/services/routine-holiday.service';
+import { getPerintahPerjalananDinasAktif } from '@/services/perintah-perjalanan-dinas.service';
 
 /**
  * GET /api/me/holiday-today
@@ -123,6 +124,11 @@ export async function GET(request: NextRequest) {
       orderBy: { createdAt: 'desc' },
     });
 
+    // Perintah perjalanan dinas aktif (SPPD) untuk karyawan ini — digabung
+    // ke approvedTravels agar halaman "hari ini" bebas absen sama seperti legacy.
+    const perintahAktif = await getPerintahPerjalananDinasAktif(authResult.user!.id, now);
+    const allApprovedTravels = [...approvedTravels, ...perintahAktif];
+
     return NextResponse.json({
       data: {
         today: getTodayStartInJakarta().toISOString(),
@@ -135,7 +141,7 @@ export async function GET(request: NextRequest) {
           tanggalMulai: l.tanggalMulai,
           tanggalSelesai: l.tanggalSelesai,
         })),
-        approvedTravels: approvedTravels.map((t) => ({
+        approvedTravels: allApprovedTravels.map((t) => ({
           id: t.id,
           tujuan: t.tujuan,
           tanggalMulai: t.tanggalMulai,

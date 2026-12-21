@@ -8,6 +8,7 @@ import { validatePositionAgainstAnyLocation } from '@/services/gps.service';
 import { isHoliday } from '@/services/holiday.service';
 import { getWorkScheduleByEmployeeId, isWeekend, isNonWorkingDay } from '@/services/schedule.service';
 import { isRoutineHoliday } from '@/services/routine-holiday.service';
+import { isPesertaPerintahPerjalananAktif } from '@/services/perintah-perjalanan-dinas.service';
 import {
   getCurrentTimeInJakarta,
   isTimeAfterOrEqualInJakarta,
@@ -101,6 +102,12 @@ export async function processCheckIn(
   });
 
   if (activeTravel) {
+    throw new Error('Anda sedang dalam perjalanan dinas. Tidak perlu melakukan absensi.');
+  }
+
+  // Guard: peserta perintah perjalanan dinas aktif (SPPD) — bebas absen
+  const sppdCheck = await isPesertaPerintahPerjalananAktif(employeeId, today);
+  if (sppdCheck.terlibat) {
     throw new Error('Anda sedang dalam perjalanan dinas. Tidak perlu melakukan absensi.');
   }
 
@@ -303,6 +310,12 @@ export async function processCheckOut(
     throw new Error('Anda sedang dalam perjalanan dinas. Tidak perlu melakukan absensi.');
   }
 
+  // Guard: peserta perintah perjalanan dinas aktif (SPPD) — bebas absen
+  const sppdCheck = await isPesertaPerintahPerjalananAktif(employeeId, today);
+  if (sppdCheck.terlibat) {
+    throw new Error('Anda sedang dalam perjalanan dinas. Tidak perlu melakukan absensi.');
+  }
+
   // Validate GPS position
   const gpsValidation = await validatePositionAgainstAnyLocation({
     latitude: input.latitude,
@@ -443,6 +456,12 @@ export async function processCheckOutLembur(
   });
 
   if (activeTravel) {
+    throw new Error('Anda sedang dalam perjalanan dinas. Tidak perlu melakukan absensi.');
+  }
+
+  // Guard: peserta perintah perjalanan dinas aktif (SPPD) — bebas absen
+  const sppdCheck = await isPesertaPerintahPerjalananAktif(employeeId, today);
+  if (sppdCheck.terlibat) {
     throw new Error('Anda sedang dalam perjalanan dinas. Tidak perlu melakukan absensi.');
   }
 

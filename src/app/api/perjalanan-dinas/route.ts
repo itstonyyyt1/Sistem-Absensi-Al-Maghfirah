@@ -1,10 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authenticate, renderAuthError } from '@/lib/auth-middleware';
-import {
-  createPerjalananDinasSchema,
-  createPerjalananDinas,
-  getPerjalananDinasByEmployee,
-} from '@/services/perjalanan-dinas.service';
+import { getPerjalananDinasByEmployee } from '@/services/perjalanan-dinas.service';
 
 /**
  * GET /api/perjalanan-dinas
@@ -60,17 +56,11 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const body = await request.json();
-    const input = createPerjalananDinasSchema.parse(body);
-
-    const result = await createPerjalananDinas(authResult.user!.id, input);
-
+    // DEPRECATED: pembuatan pengajuan perjalanan dinas kini hanya bisa
+    // dilakukan admin via /api/admin/perintah-perjalanan-dinas.
     return NextResponse.json(
-      {
-        message: 'Pengajuan perjalanan dinas berhasil dibuat',
-        data: result,
-      },
-      { status: 201 }
+      { error: 'Perjalanan dinas kini dapat dibuat hanya oleh admin' },
+      { status: 403 }
     );
   } catch (error: any) {
     if (error.name === 'ZodError') {

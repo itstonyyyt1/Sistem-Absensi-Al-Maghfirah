@@ -1,0 +1,100 @@
+
+
+<pasted_content id="0d3b">
+Kamu bekerja di proyek "Sistem Absensi Al-Maghfirah" (Next.js 16 App Router, React 19, TypeScript, Prisma + PostgreSQL, Tailwind/shadcn, pdfmake, vitest). Ada satu perubahan fitur. Sistem ini sudah berjalan dengan data nyata, jadi aturan berikut WAJIB dipatuhi:
+
+ATURAN KERAS
+1. Baca dulu /AGENTS.md. Next.js di sini punya breaking changes; baca panduan yang relevan di node_modules/next/dist/docs/ sebelum menulis route atau komponen.
+2. Jangan mengubah, merapikan, me-refactor, atau menghapus apa pun yang tidak disebut di bawah. Fitur lain (izin/sakit/cuti, koreksi absensi, hari libur, laporan, kuis, GPS, dll.) tidak boleh berubah perilakunya.
+3. Perubahan database harus ADITIF saja: tabel baru dan relasi balik di model employees (tanpa kolom baru di tabel lama). Jangan mengubah atau menghapus tabel/kolom `perjalanan_dinas_requests`. Buat file migration SQL baru di prisma/migrations/ dengan format yang sama seperti migrasi yang sudah ada. JANGAN menjalankan `npm run db:push` (skripnya memakai --accept-data-loss), `db:reset`, atau migrate ke database mana pun. Tulis file migration-nya saja, lalu beri saya perintah yang harus saya jalankan sendiri.
+4. Jangan menyentuh file liar di root repo (custom.db, *.sql backup, scratch-diag, dll.) dan jangan install package baru.
+5. Tulis kode baru di file baru sebisa mungkin. Pada file lama, ubah seminimal mungkin (hanya titik integrasi yang disebut di bawah).
+
+KONDISI SISTEM SAAT INI (sudah saya periksa, verifikasi lagi sebelum mengubah)
+- Karyawan mengajukan lewat menu Pengajuan → "Perjalanan Dinas" (navigation.ts id "pengajuan-perjalanan", PengajuanScreen jenis="perjalanan", POST /api/perjalanan-dinas). Admin menyetujui di "Persetujuan Pengajuan" (AdminScreens1.tsx, /api/admin/perjalanan-dinas[/id]). Data ada di tabel `perjalanan_dinas_requests`, satu baris per karyawan.
+- Saat disetujui, `ensureTravelAttendanceForRequest` (src/services/perjalanan-dinas.service.ts) membuat baris `attendances` berstatus 'perjalanan-dinas' per hari kerja. Hari libur rutin dan hari libur spesifik dilewati lewat getRoutineHolidayDays dan isHoliday. Pembatalan memakai `clearCancelledTravelAttendance`.
+- Pembebasan absen: src/services/attendance.service.ts punya 3 guard "activeTravel" (check-in sekitar baris 93, check-out sekitar 292, check-out lembur sekitar 435) yang mengecek `perjalanan_dinas_requests` berstatus 'disetujui'. Banner "tidak wajib absen" di DashboardKaryawan.tsx memakai /api/me/holiday-today (field approvedTravels).
+- Laporan dan riwayat membaca status 'perjalanan-dinas' dari tabel `attendances`, jadi otomatis ikut jika baris absensinya dibuat.
+- PDF memakai pdfmake sisi klien (lihat loadPdfMake di src/services/pdf-generator.service.ts). Gunakan pola yang sama.
+
+TUJUAN
+Fitur "Pengajuan Perjalanan Dinas" oleh karyawan diganti menjadi fitur admin-only bernama "Perintah Perjalanan Dinas". Admin mengisi form, lalu setelah submit sistem men-generate "Surat Perintah Perjalanan Dinas" (PDF) dari data yang diinput. Karyawan yang dipilih otomatis tidak wajib absen pada tanggal perintah. Admin bisa membatalkan perintah, dan setelah itu karyawan wajib absen seperti semula.
+
+1) MENU DAN HALAMAN ADMIN
+- Tambah menu admin "Perintah Perjalanan Dinas" (ScreenId baru, mis. "perintah-perjalanan-dinas"; daftarkan di navigation.ts: ADMIN_NAV, ADMIN_SCREEN_IDS, judul halaman, dan switch di AbsensiApp.tsx). Letakkan tepat setelah "Persetujuan Pengajuan".
+- Buat file halaman baru (mis. screens/PerintahPerjalananScreen.tsx) memakai komponen UI yang sudah ada agar tampilannya konsisten dengan halaman admin lain.
+- Isi halaman: tombol "Buat Perintah Perjalanan Dinas" (form) dan tabel daftar perintah (Nomor Surat, Nama Karyawan, Tujuan, Tanggal, Jangka Waktu, Status aktif/dibatalkan, aksi "Unduh Surat" dan "Batalkan").
+
+2) FORM (semua wajib kecuali yang ditandai opsional)
+- Nama Karyawan: dropdown multi-pilih (combobox dengan pencarian dan chip; bisa pilih lebih dari satu; minimal 1). Sumbernya karyawan aktif yang belum dihapus, lewat API admin yang sudah ada. Cek filter yang dipakai di tempat lain.
+- Keperluan Perjalanan Dinas: teks biasa.
+- Angkutan yang dipergunakan: radio button, hanya satu pilihan: Angkutan Udara / Angkutan Darat / Angkutan Laut.
+- Tempat Berangkat: teks biasa (ada di template PDF butir 5, wajib).
+- Tujuan: teks biasa (Tempat Tujuan).
+- Tanggal: pilih Tanggal Mulai dan Tanggal Selesai dari kalender (pakai komponen tanggal yang sama dengan form pengajuan yang sudah ada). Jangka Waktu terhitung otomatis dan read-only: selisih hari + 1 (inklusif; 20–21 Juni = 2 hari). Validasi: selesai ≥ mulai.
+- Pembebanan Anggaran: teks biasa.
+- Keterangan Lain-Lain: teks biasa, OPSIONAL (ada di template butir 8).
+Validasi dilakukan di klien dan di server (zod, pola yang sama dengan service lama).
+
+3) DATA MODEL (tabel baru, aditif)
+- `perintah_perjalanan_dinas`: id, tahun (Int), nomorUrut (Int), nomorSurat (String, unique), keperluan, angkutan ('udara'|'darat'|'laut' atau teks label), tempatBerangkat, tujuan, tanggalMulai, tanggalSelesai, durasiHari, pembebananAnggaran, keteranganLain?, status ('aktif'|'dibatalkan'), dibuatOlehId, dibatalkanOlehId?, dibatalkanPada?, alasanPembatalan?, deletedAt?, createdAt, updatedAt. Unique (tahun, nomorUrut). Index status dan (tanggalMulai, tanggalSelesai).
+- `perintah_perjalanan_dinas_peserta`: id, perintahId, employeeId, namaSnapshot, jabatanSnapshot (nama dan jabatan disimpan saat surat dibuat supaya isi surat tidak berubah bila data karyawan diedit nanti). Unique (perintahId, employeeId). FK ke employees dengan onDelete Cascade, supaya penghapusan karyawan di employee.service tidak gagal.
+- Tanggal disimpan dengan konvensi yang sama dengan fitur lama (tanggal kalender sebagai UTC midnight). Seluruh logika "hari ini" dan tanggal surat memakai zona Asia/Jakarta lewat helper di src/lib/utils.ts.
+
+4) NOMOR SURAT OTOMATIS
+Format: B/SPPD/{NNN}/ALM/{MMYYYY}. NNN adalah nomor urut 3 digit (031) dan MMYYYY adalah bulan+tahun pembuatan surat di Jakarta (062026). Urutan bertambah otomatis, reset tiap tahun kalender, dibuat atomik di dalam transaksi (unique constraint + retry bila bentrok). Nomor perintah yang dibatalkan tidak dipakai ulang.
+
+5) ALUR SUBMIT (service baru, mis. src/services/perintah-perjalanan-dinas.service.ts, + route baru /api/admin/perintah-perjalanan-dinas dan /[id], authenticate(request, ['admin']))
+Dalam satu transaksi:
+a. Tolak dengan pesan jelas (sebut nama karyawannya) jika ada peserta yang tumpang tindih tanggalnya dengan: perintah lain berstatus aktif, `perjalanan_dinas_requests` berstatus pending/disetujui, atau `leave_requests` berstatus pending/approved.
+b. Buat nomor surat, simpan perintah + peserta (dengan snapshot).
+c. Untuk tiap peserta dan tiap hari dalam rentang yang BUKAN hari libur rutin/hari libur spesifik, upsert baris `attendances` status 'perjalanan-dinas', keterangan 'Perjalanan Dinas' (pola yang sama dengan ensureTravelAttendanceForRequest; jangan memodifikasi fungsi lama, tulis fungsi baru). Jangan menimpa baris yang sudah punya jamMasuk.
+d. Catat ke admin_activity_logs mengikuti pola travel_cancellation yang sudah ada.
+Setelah sukses, PDF surat otomatis terunduh/terbuka di klien, dan tombol "Unduh Surat" tetap tersedia di daftar (PDF selalu di-generate ulang dari data tersimpan, jadi tidak ada file yang disimpan).
+
+6) PEMBEBASAN ABSEN
+- Tambahkan pengecekan kedua di tiga guard attendance.service.ts: karyawan adalah peserta perintah berstatus 'aktif' yang rentang tanggalnya mencakup hari ini. Pertahankan query lama apa adanya dan pakai pesan error yang sama ("Anda sedang dalam perjalanan dinas. Tidak perlu melakukan absensi.").
+- Di /api/me/holiday-today, gabungkan perintah aktif ke array `approvedTravels` dengan bentuk field yang sama (id, tujuan, tanggalMulai, tanggalSelesai) agar banner dashboard karyawan tetap jalan tanpa mengubah komponen.
+
+7) PEMBATALAN (PATCH /api/admin/perintah-perjalanan-dinas/[id], tombol "Batalkan" dengan dialog konfirmasi + alasan singkat)
+- Hanya perintah berstatus 'aktif'. Atomik dalam satu transaksi: status → 'dibatalkan' (+ dibatalkanOleh, dibatalkanPada, alasan), hapus penanda absensi 'perjalanan-dinas' milik peserta perintah ini mulai HARI INI (Jakarta) ke depan (jika tanggal mulai belum tiba, seluruh rentang). Hari yang sudah lewat tetap tercatat perjalanan dinas. Perlakukan baris yang punya jamMasuk/dikoreksi sama seperti clearCancelledTravelAttendance. Catat ke admin_activity_logs.
+- Karena guard hanya memeriksa status 'aktif', karyawan wajib absen lagi segera setelah dibatalkan.
+
+8) SISI KARYAWAN DAN DATA LAMA
+- Karyawan tidak boleh lagi membuat pengajuan: hapus sub-menu "Perjalanan Dinas" di grup Pengajuan karyawan (navigation.ts + KARYAWAN_SCREEN_IDS + case di AbsensiApp.tsx; pastikan tidak ada crash jika ada state/URL yang masih menunjuk ke screen itu), dan buat POST /api/perjalanan-dinas menolak dengan 403 + pesan "Perjalanan dinas kini hanya dapat dibuat oleh admin". Biarkan GET dan DELETE lama.
+- Data lama di `perjalanan_dinas_requests` (pending/disetujui/ditolak/dibatalkan) JANGAN dihapus atau diubah. Tetap tampil di Riwayat Pengajuan dan Persetujuan Pengajuan, dan guard lama tetap berlaku agar perjalanan dinas lama yang masih berjalan tidak tiba-tiba wajib absen.
+- Jangan mengubah kartu KPI dashboard admin atau halaman lain yang menyebut perjalanan dinas lama. Catat saja di laporan akhir bila ada yang jadi tidak relevan.
+
+9) SURAT PERINTAH PERJALANAN DINAS (PDF, A4, file service baru mis. src/services/sppd-pdf.service.ts, memakai loadPdfMake yang sama)
+Referensi: file contoh_surat_SPPD.pdf (3 halaman). Lihat gambar halamannya langsung, tiru tata letak, kotak/garis tabel, urutan bagian, dan tanda tangannya. PENTING: semua teks dalam tanda kurung di template, seperti "(isi apa keperluan...)", "(wajib di isi)", "(otomatis terisi ...)", "(Biarkan kosong)", "(ini no. suratnya)", adalah instruksi untuk kamu, BUKAN teks yang dicetak. Bagian "Biarkan kosong" dicetak sebagai ruang kosong untuk diisi tulisan tangan/stempel.
+- Kop: ekstrak gambar kop dari PDF contoh (pdfimages; gambar 954x281 dengan smask) ke public/ dengan nama baru (jangan menimpa logo yang ada), pasang di atas setiap halaman. Footer di setiap halaman: "Sekretariat: Grha BPJS Ketenagakerjaan Jl. Jend. Gatot Subroto No. 79 Jakarta 12930 Telp. (021) 5207797 Pes.4007".
+- Judul: "SURAT PERINTAH PERJALANAN DINAS", lalu "NOMOR: {nomorSurat}".
+- Halaman 1, tabel bernomor: (1) Pejabat Berwenang: "Yayasan Al-Maghfirah" (konstanta); (2) Nama Karyawan yang melaksanakan: semua peserta, bernomor, sesuai snapshot; (3) Keperluan; (4) Angkutan yang dipergunakan; (5) Tempat Berangkat / Tempat Tujuan; (6) Dari Tanggal "20-06-2026 s/d 21-06-2026" dan Jangka Waktu "2 hari"; (7) Pembebanan Anggaran; (8) Keterangan Lain-Lain (kosong jika tidak diisi). Di bawahnya: "Dikeluarkan di : Jakarta", "Pada Tanggal : {tanggal pembuatan, mis. 19 Juni 2026}", tanda tangan "Chamdilah Chosasih" (tebal) / "Ketua Yayasan Al-Maghfirah".
+- Halaman 2 (lanjutan, ikuti persis template): blok "BERANGKAT DARI : {tempat berangkat}", "PADA TANGGAL : {tanggal mulai, format 20 Juni 2026}", "TUJUAN : {tujuan}", "MENGETAHUI" + nama/jabatan Ketua; lalu blok-blok kosong (TIBA DI, PADA TANGGAL, BERANGKAT DARI, TUJUAN, KANTOR/PERUSAHAAN, "Nama Tanda Tangan & cap dinas", V. TIBA DI, VI. Keterangan Lain-Lain) dengan label persis seperti template, isinya dikosongkan. Pertahankan penomoran bagian PERSIS seperti di PDF (termasuk "III." yang tertulis dua kali); jangan diperbaiki sendiri, cukup laporkan ke saya.
+- Halaman 3 "LAMPIRAN": tabel No | Nama | Unit Kerja ("Yayasan Al-Maghfirah", konstanta) | Jabatan (jabatanSnapshot), berisi semua peserta sesuai urutan yang dipilih. Tabel harus bisa menyambung ke halaman berikutnya (header berulang) bila pesertanya banyak. Di bawahnya "Dikeluarkan di : Jakarta", "Pada Tanggal : {tanggal pembuatan}", dan tanda tangan Ketua.
+- Konstanta tetap (kota Jakarta, nama pejabat, jabatan, unit kerja, alamat footer) taruh di satu tempat yang mudah diubah (mis. src/lib/sppd-constants.ts).
+- Tanggal "19 Juni 2026" memakai nama bulan Indonesia dan tanggal pembuatan surat di Jakarta, bukan tanggal berangkat.
+
+10) PENGUJIAN
+- Tambah test vitest untuk service baru, mengikuti pola mock di src/services/perjalanan-dinas.test.ts: nomor surat dan format, durasi hari, deteksi tumpang tindih, pembuatan baris absensi (hari libur dilewati), pembatalan (hanya hari ini ke depan), dan guard absen (aktif = bebas, dibatalkan = wajib).
+- Jalankan `npm test`, `npm run lint`, `npx tsc --noEmit`, dan `npm run build`. Semua test lama harus tetap lulus tanpa diubah. Perbaiki hanya error yang kamu timbulkan.
+- Render PDF contoh dengan 1 karyawan dan dengan 12 karyawan, lalu cek visual terhadap contoh_surat_SPPD.pdf.
+
+LAPORAN AKHIR (singkat)
+Daftar file baru dan file lama yang diubah (beserta alasan per file), isi file migration, perintah yang harus saya jalankan untuk menerapkannya, hasil test/lint/build, serta temuan masalah yang sudah ada sebelumnya yang sengaja TIDAK kamu ubah.
+</pasted_content id="0d3b">
+
+
+=====MESSAGE=====
+
+
+
+<pasted_content id="0d3b">
+Rencana ini BELUM disetujui. Kembali ke prompt awal dan ikuti persis, terutama:
+- JANGAN jalankan db:push, db:reset, atau migrate. Tulis file migration SQL aditif saja (hanya CREATE TABLE/INDEX/CONSTRAINT), lalu beri saya perintah untuk menjalankannya.
+- Model dan field harus sesuai bagian 3 prompt (keperluan, angkutan, tempatBerangkat, tujuan, tanggalMulai, tanggalSelesai, durasiHari, pembebananAnggaran, keteranganLain, status aktif/dibatalkan, tabel peserta dengan namaSnapshot dan jabatanSnapshot). Jangan memakai perihal/pelaksanaan/draft.
+- Wajib ada integrasi guard absensi di attendance.service.ts (3 tempat) dan /api/me/holiday-today, penutupan pengajuan karyawan (bagian 8), dan pembatalan sesuai bagian 7.
+- Nomor surat B/SPPD/{NNN}/ALM/{MMYYYY}, PDF 3 halaman sesuai bagian 9.
+- Nama route: /api/admin/perintah-perjalanan-dinas dan /[id]. Service: src/services/perintah-perjalanan-dinas.service.ts.
+Mulai dari file migration (tanpa dijalankan), tunjukkan isinya kepada saya, baru lanjut ke langkah berikutnya.
+</pasted_content id="0d3b">

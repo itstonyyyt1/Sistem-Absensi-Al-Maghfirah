@@ -104,6 +104,9 @@ model employees {
   request_attachments     request_attachments[]
   sessions                sessions[]
   work_schedules          work_schedules[]
+  perintah_dinas_made     perintah_perjalanan_dinas[] @relation("PerintahPembuat")
+  perintah_dinas_cancelled perintah_perjalanan_dinas[] @relation("PerintahDibatalkanOleh")
+  peserta_perintah        perintah_perjalanan_dinas_peserta[]
 
   @@index([jabatanKode])
 }
@@ -203,6 +206,53 @@ model leave_requests {
   @@index([status])
   @@index([employeeId, status])
   @@index([dibatalkanPada])
+}
+
+model perintah_perjalanan_dinas {
+  id                 String    @id @default(cuid())
+  tahun              Int
+  nomorUrut          Int
+  nomorSurat         String    @unique
+  keperluan          String
+  angkutan           String
+  tempatBerangkat    String
+  tujuan             String
+  tanggalMulai       DateTime
+  tanggalSelesai     DateTime
+  durasiHari         Int
+  pembebananAnggaran String
+  keteranganLain     String?
+  status             String    @default("aktif")
+  dibatalkanOlehId   String?
+  dibatalkanPada     DateTime?
+  alasanPembatalan   String?
+  pembuatId          String
+  deletedAt          DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  peserta        perintah_perjalanan_dinas_peserta[]
+  pembuat        employees                           @relation("PerintahPembuat", fields: [pembuatId], references: [id], onDelete: Restrict)
+  dibatalkanOleh employees?                          @relation("PerintahDibatalkanOleh", fields: [dibatalkanOlehId], references: [id], onDelete: SetNull)
+
+  @@unique([tahun, nomorUrut])
+  @@index([status])
+  @@index([tanggalMulai, tanggalSelesai])
+}
+
+model perintah_perjalanan_dinas_peserta {
+  id              String   @id @default(cuid())
+  employeeId      String
+  perintahId      String
+  namaSnapshot    String
+  jabatanSnapshot String
+  createdAt       DateTime @default(now())
+
+  perintah perintah_perjalanan_dinas @relation(fields: [perintahId], references: [id], onDelete: Cascade)
+  employee employees                 @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([perintahId, employeeId])
+  @@index([employeeId])
 }
 
 model quiz_submissions {

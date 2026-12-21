@@ -3,7 +3,12 @@
 import * as React from "react";
 import { AppShell } from "./AppShell";
 import { LoginScreen } from "./LoginScreen";
-import { canAccessScreen, getDashboardForRole, type Role, type ScreenId } from "./navigation";
+import {
+  canAccessScreen,
+  getDashboardForRole,
+  type Role,
+  type ScreenId,
+} from "./navigation";
 
 import { DashboardKaryawan } from "./screens/DashboardKaryawan";
 import { AbsensiScreen } from "./screens/AbsensiScreen";
@@ -37,6 +42,7 @@ import {
   PengaturanAkunAdmin,
   UbahPasswordAdmin,
 } from "./screens/AdminScreens3";
+import { PerintahPerjalananScreen } from "./screens/PerintahPerjalananScreen";
 
 interface User {
   id: string;
@@ -57,16 +63,27 @@ interface SessionInfo {
   message?: string;
 }
 
-async function checkSession(): Promise<{ isLoggedIn: boolean; role?: Role; user?: User; sessionInfo?: SessionInfo }> {
+async function checkSession(): Promise<{
+  isLoggedIn: boolean;
+  role?: Role;
+  user?: User;
+  sessionInfo?: SessionInfo;
+}> {
   try {
-    const response = await fetch('/api/auth/me', {
-      method: 'GET',
-      credentials: 'include',
+    const response = await fetch("/api/auth/me", {
+      method: "GET",
+      credentials: "include",
     });
 
     if (response.ok) {
-      const data = await response.json() as {
-        user: { role: Role; id: string; name: string; email: string; fotoUrl?: string | null };
+      const data = (await response.json()) as {
+        user: {
+          role: Role;
+          id: string;
+          name: string;
+          email: string;
+          fotoUrl?: string | null;
+        };
         sessionInfo?: SessionInfo;
       };
       return {
@@ -90,9 +107,9 @@ async function checkSession(): Promise<{ isLoggedIn: boolean; role?: Role; user?
 
 async function logoutSession(): Promise<void> {
   try {
-    await fetch('/api/auth/logout', {
-      method: 'POST',
-      credentials: 'include',
+    await fetch("/api/auth/logout", {
+      method: "POST",
+      credentials: "include",
     });
   } catch (error) {
     // Ignore errors
@@ -115,7 +132,13 @@ interface AbsensiHistoryState {
 
 function buildHistoryState(
   screen: ScreenId,
-  extras?: { employeeId?: string; holidayId?: string; scheduleId?: string; locationId?: string; quizId?: string },
+  extras?: {
+    employeeId?: string;
+    holidayId?: string;
+    scheduleId?: string;
+    locationId?: string;
+    quizId?: string;
+  },
 ): AbsensiHistoryState {
   return {
     screen,
@@ -141,10 +164,17 @@ export default function AbsensiApp() {
   const [isLoggedIn, setIsLoggedIn] = React.useState<boolean | null>(null);
   const [role, setRole] = React.useState<Role>("karyawan");
   const [user, setUser] = React.useState<User | null>(null);
-  const [activeScreen, setActiveScreen] = React.useState<ScreenId>("dashboard-karyawan");
-  const [editingEmployeeId, setEditingEmployeeId] = React.useState<string | null>(null);
-  const [editingScheduleId, setEditingScheduleId] = React.useState<string | null>(null);
-  const [editingHolidayId, setEditingHolidayId] = React.useState<string | null>(null);
+  const [activeScreen, setActiveScreen] =
+    React.useState<ScreenId>("dashboard-karyawan");
+  const [editingEmployeeId, setEditingEmployeeId] = React.useState<
+    string | null
+  >(null);
+  const [editingScheduleId, setEditingScheduleId] = React.useState<
+    string | null
+  >(null);
+  const [editingHolidayId, setEditingHolidayId] = React.useState<string | null>(
+    null,
+  );
   const [editingQuizId, setEditingQuizId] = React.useState<string | null>(null);
 
   // BroadcastChannel ref for cross-tab session synchronization. The ref is
@@ -180,12 +210,16 @@ export default function AbsensiApp() {
       setUser(null);
 
       // Notify other tabs (no-op if the channel is closed/unavailable).
-      notifyOtherTabs({ type: 'logout' });
+      notifyOtherTabs({ type: "logout" });
     });
   };
 
-  const handleLogin = (selectedRole: Role, userData?: { id: string; name: string; email: string; role: Role }) => {
-    const dashboard = selectedRole === "admin" ? "dashboard-admin" : "dashboard-karyawan";
+  const handleLogin = (
+    selectedRole: Role,
+    userData?: { id: string; name: string; email: string; role: Role },
+  ) => {
+    const dashboard =
+      selectedRole === "admin" ? "dashboard-admin" : "dashboard-karyawan";
     setRole(selectedRole);
     if (userData) {
       setUser(userData);
@@ -198,7 +232,16 @@ export default function AbsensiApp() {
     replaceCurrentHistoryState(buildHistoryState(dashboard));
   };
 
-  const handleNavigate = (s: ScreenId, extras?: { employeeId?: string; holidayId?: string; scheduleId?: string; locationId?: string; quizId?: string }) => {
+  const handleNavigate = (
+    s: ScreenId,
+    extras?: {
+      employeeId?: string;
+      holidayId?: string;
+      scheduleId?: string;
+      locationId?: string;
+      quizId?: string;
+    },
+  ) => {
     // Tolak navigasi ke halaman milik role lain, termasuk jika dipanggil dari UI.
     if (!canAccessScreen(role, s)) {
       setActiveScreen(getDashboardForRole(role));
@@ -266,10 +309,10 @@ export default function AbsensiApp() {
   React.useEffect(() => {
     if (!isLoggedIn) return;
 
-    broadcastChannelRef.current = new BroadcastChannel('auth-session');
+    broadcastChannelRef.current = new BroadcastChannel("auth-session");
 
     broadcastChannelRef.current.onmessage = (event) => {
-      if (event.data.type === 'logout') {
+      if (event.data.type === "logout") {
         setIsLoggedIn(false);
         setRole("karyawan");
         setUser(null);
@@ -295,11 +338,14 @@ export default function AbsensiApp() {
     if (!isLoggedIn) return;
 
     const onPopState = (event: PopStateEvent) => {
-      const st = (event.state as { absensi?: AbsensiHistoryState } | null)?.absensi;
+      const st = (event.state as { absensi?: AbsensiHistoryState } | null)
+        ?.absensi;
       // Layar tidak dikenal (mis. dari sesi akun dengan role berbeda yang
       // masih tersisa di history) dinormalisasi ke dashboard role saat ini.
       const screen: ScreenId =
-        st && canAccessScreen(role, st.screen) ? st.screen : getDashboardForRole(role);
+        st && canAccessScreen(role, st.screen)
+          ? st.screen
+          : getDashboardForRole(role);
       setActiveScreen(screen);
       setEditingEmployeeId(st?.employeeId ?? null);
       setEditingScheduleId(st?.scheduleId ?? null);
@@ -333,7 +379,7 @@ export default function AbsensiApp() {
     if (!isLoggedIn) return;
 
     const heartbeatInterval = setInterval(() => {
-      checkSession().then(session => {
+      checkSession().then((session) => {
         if (!session.isLoggedIn) {
           // Session expired
           setIsLoggedIn(false);
@@ -341,7 +387,7 @@ export default function AbsensiApp() {
           setUser(null);
 
           // Notify other tabs (no-op if the channel is closed/unavailable).
-          notifyOtherTabs({ type: 'logout' });
+          notifyOtherTabs({ type: "logout" });
         }
       });
     }, 30000); // 30 seconds
@@ -363,9 +409,9 @@ export default function AbsensiApp() {
             Sistem Absensi Yayasan Al-Maghfirah
           </h1>
           <p className="mt-2 max-w-md text-sm leading-relaxed text-slate-600">
-            Platform absensi karyawan Yayasan Al-Maghfirah: pencatatan
-            kehadiran harian berbasis GPS, lembur, pengajuan izin, sakit, cuti,
-            dan perjalanan dinas, serta rekap laporan kehadiran.
+            Platform absensi karyawan Yayasan Al-Maghfirah: pencatatan kehadiran
+            harian berbasis GPS, lembur, pengajuan izin, sakit, cuti, dan
+            perjalanan dinas, serta rekap laporan kehadiran.
           </p>
         </div>
       </div>
@@ -379,17 +425,23 @@ export default function AbsensiApp() {
   // Mapping kode jabatan ke nama lengkap
   const getJabatanLabel = (jabatan: string): string => {
     const labels: Record<string, string> = {
-      takmir: 'Takmir',
-      imam: 'Imam Masjid',
-      ga: 'General Affair',
-      finance: 'Finance Controller',
-      program: 'Program Development',
+      takmir: "Takmir",
+      imam: "Imam Masjid",
+      ga: "General Affair",
+      finance: "Finance Controller",
+      program: "Program Development",
     };
     return labels[jabatan] || jabatan;
   };
 
-  const userName = role === "admin" ? user?.name || "Admin" : user?.name || "Karyawan";
-  const userRoleLabel = role === "admin" ? "Administrator" : (user?.jabatan ? getJabatanLabel(user.jabatan) : "Karyawan");
+  const userName =
+    role === "admin" ? user?.name || "Admin" : user?.name || "Karyawan";
+  const userRoleLabel =
+    role === "admin"
+      ? "Administrator"
+      : user?.jabatan
+        ? getJabatanLabel(user.jabatan)
+        : "Karyawan";
   const fotoUrl = user?.fotoUrl || null;
 
   // Sync foto profile update (Profil Saya) into global user state so the
@@ -397,35 +449,38 @@ export default function AbsensiApp() {
   const handleProfileUpdate = (updated: { fotoUrl?: string | null }) => {
     setUser((prev) => {
       if (!prev) return prev;
-      return { ...prev, fotoUrl: updated.fotoUrl !== undefined ? updated.fotoUrl : prev.fotoUrl };
+      return {
+        ...prev,
+        fotoUrl: updated.fotoUrl !== undefined ? updated.fotoUrl : prev.fotoUrl,
+      };
     });
   };
 
   return (
-  <AppShell
-    role={role}
-    activeScreen={activeScreen}
-    userName={userName}
-    userRoleLabel={userRoleLabel}
-    fotoUrl={fotoUrl}
-    onNavigate={handleNavigate}
-    onLogout={handleLogout}
-    editingEmployeeId={editingEmployeeId}
-    editingScheduleId={editingScheduleId}
-    editingHolidayId={editingHolidayId}
-    editingQuizId={editingQuizId}
-  >
-    <ScreenRenderer
+    <AppShell
       role={role}
       activeScreen={activeScreen}
+      userName={userName}
+      userRoleLabel={userRoleLabel}
+      fotoUrl={fotoUrl}
       onNavigate={handleNavigate}
+      onLogout={handleLogout}
       editingEmployeeId={editingEmployeeId}
       editingScheduleId={editingScheduleId}
       editingHolidayId={editingHolidayId}
       editingQuizId={editingQuizId}
-      onProfileUpdate={handleProfileUpdate}
-    />
-  </AppShell>
+    >
+      <ScreenRenderer
+        role={role}
+        activeScreen={activeScreen}
+        onNavigate={handleNavigate}
+        editingEmployeeId={editingEmployeeId}
+        editingScheduleId={editingScheduleId}
+        editingHolidayId={editingHolidayId}
+        editingQuizId={editingQuizId}
+        onProfileUpdate={handleProfileUpdate}
+      />
+    </AppShell>
   );
 }
 
@@ -441,7 +496,16 @@ function ScreenRenderer({
 }: {
   role: Role;
   activeScreen: ScreenId;
-  onNavigate: (s: ScreenId, extras?: { employeeId?: string; holidayId?: string; scheduleId?: string; locationId?: string; quizId?: string }) => void;
+  onNavigate: (
+    s: ScreenId,
+    extras?: {
+      employeeId?: string;
+      holidayId?: string;
+      scheduleId?: string;
+      locationId?: string;
+      quizId?: string;
+    },
+  ) => void;
   editingEmployeeId: string | null;
   editingScheduleId: string | null;
   editingHolidayId: string | null;
@@ -473,8 +537,6 @@ function ScreenRenderer({
       return <PengajuanScreen jenis="sakit" onNavigate={onNavigate} />;
     case "pengajuan-cuti":
       return <PengajuanScreen jenis="cuti" onNavigate={onNavigate} />;
-    case "pengajuan-perjalanan":
-      return <PengajuanScreen jenis="perjalanan" onNavigate={onNavigate} />;
     case "riwayat-kehadiran":
       return <RiwayatKehadiran />;
     case "riwayat-pengajuan":
@@ -491,6 +553,8 @@ function ScreenRenderer({
       return <MonitoringAbsensi />;
     case "persetujuan-pengajuan":
       return <PersetujuanPengajuan />;
+    case "perintah-perjalanan-dinas":
+      return <PerintahPerjalananScreen />;
     case "koreksi-absensi":
       return <KoreksiAbsensi />;
     case "data-karyawan":
@@ -498,7 +562,12 @@ function ScreenRenderer({
     case "tambah-data-karyawan":
       return <DataKaryawanForm mode="tambah" onNavigate={onNavigate} />;
     case "edit-data-karyawan":
-      return <DataKaryawanForm mode="edit" employeeId={editingEmployeeId || undefined} />;
+      return (
+        <DataKaryawanForm
+          mode="edit"
+          employeeId={editingEmployeeId || undefined}
+        />
+      );
     case "tambah-jabatan":
       return <TambahJabatan />;
     case "manajemen-kuis":
@@ -506,7 +575,13 @@ function ScreenRenderer({
     case "tambah-pertanyaan":
       return <TambahPertanyaanKuis onNavigate={onNavigate} />;
     case "edit-pertanyaan":
-      return <TambahPertanyaanKuis mode="edit" quizId={editingQuizId || undefined} onNavigate={onNavigate} />;
+      return (
+        <TambahPertanyaanKuis
+          mode="edit"
+          quizId={editingQuizId || undefined}
+          onNavigate={onNavigate}
+        />
+      );
     case "statistik-kuis":
       return <StatistikKuis />;
     case "manajemen-hari-libur":
@@ -514,7 +589,13 @@ function ScreenRenderer({
     case "tambah-hari-libur":
       return <HariLiburForm mode="tambah" onNavigate={onNavigate} />;
     case "edit-hari-libur":
-      return <HariLiburForm mode="edit" holidayId={editingHolidayId || undefined} onNavigate={onNavigate} />;
+      return (
+        <HariLiburForm
+          mode="edit"
+          holidayId={editingHolidayId || undefined}
+          onNavigate={onNavigate}
+        />
+      );
     case "laporan-rekap":
       return <LaporanRekap onNavigate={onNavigate} />;
     case "detail-laporan":
@@ -524,7 +605,13 @@ function ScreenRenderer({
     case "tambah-jadwal-kerja-custom":
       return <JadwalKerjaForm mode="tambah" onNavigate={onNavigate} />;
     case "edit-jadwal-kerja-custom":
-      return <JadwalKerjaForm mode="edit" scheduleId={editingScheduleId || undefined} onNavigate={onNavigate} />;
+      return (
+        <JadwalKerjaForm
+          mode="edit"
+          scheduleId={editingScheduleId || undefined}
+          onNavigate={onNavigate}
+        />
+      );
     case "jadwal-kerja-default":
       return <JadwalKerjaForm mode="default" />;
     case "pengaturan-hari-libur-rutin":

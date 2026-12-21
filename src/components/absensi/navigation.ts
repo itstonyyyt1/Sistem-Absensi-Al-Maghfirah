@@ -21,6 +21,7 @@ import {
   ChevronRight,
   UserCheck,
   MapPin,
+  Plane,
   type LucideIcon,
 } from "lucide-react";
 
@@ -44,7 +45,6 @@ export type ScreenId =
   | "pengajuan-izin"
   | "pengajuan-sakit"
   | "pengajuan-cuti"
-  | "pengajuan-perjalanan"
   | "riwayat-kehadiran"
   | "riwayat-pengajuan"
   | "profil-saya"
@@ -53,6 +53,7 @@ export type ScreenId =
   | "dashboard-admin"
   | "monitoring-absensi"
   | "persetujuan-pengajuan"
+  | "perintah-perjalanan-dinas"
   | "koreksi-absensi"
   | "data-karyawan"
   | "tambah-data-karyawan"
@@ -87,7 +88,6 @@ const KARYAWAN_SCREEN_IDS = new Set<ScreenId>([
   "pengajuan-izin",
   "pengajuan-sakit",
   "pengajuan-cuti",
-  "pengajuan-perjalanan",
   "riwayat-kehadiran",
   "riwayat-pengajuan",
   "profil-saya",
@@ -98,6 +98,7 @@ const ADMIN_SCREEN_IDS = new Set<ScreenId>([
   "dashboard-admin",
   "monitoring-absensi",
   "persetujuan-pengajuan",
+  "perintah-perjalanan-dinas",
   "koreksi-absensi",
   "data-karyawan",
   "tambah-data-karyawan",
@@ -176,7 +177,6 @@ export const KARYAWAN_NAV: NavItem[] = [
       { id: "pengajuan-izin", label: "Pengajuan Izin", icon: ChevronRight },
       { id: "pengajuan-sakit", label: "Pengajuan Sakit", icon: ChevronRight },
       { id: "pengajuan-cuti", label: "Pengajuan Cuti", icon: ChevronRight },
-      { id: "pengajuan-perjalanan", label: "Perjalanan Dinas", icon: ChevronRight },
     ],
   },
   { id: "riwayat-kehadiran", label: "Riwayat Kehadiran", icon: FileText },
@@ -196,6 +196,11 @@ export const ADMIN_NAV: NavItem[] = [
     id: "persetujuan-pengajuan",
     label: "Persetujuan Pengajuan",
     icon: ClipboardCheck,
+  },
+  {
+    id: "perintah-perjalanan-dinas",
+    label: "Perintah Perjalanan Dinas",
+    icon: Plane,
   },
   { id: "koreksi-absensi", label: "Koreksi Absensi", icon: PencilLine },
   {
@@ -386,10 +391,6 @@ export function getBreadcrumb(
       title: "Pengajuan Cuti",
       subtitle: "Ajukan cuti tahunan/melahirkan/lainnya.",
     },
-    "pengajuan-perjalanan": {
-      title: "Perjalanan Dinas",
-      subtitle: "Ajukan perjalanan dinas ke admin.",
-    },
     "riwayat-kehadiran": {
       title: "Riwayat Kehadiran",
       subtitle: "Lihat dan pantau seluruh riwayat kehadiran Anda.",
@@ -418,6 +419,10 @@ export function getBreadcrumb(
     "persetujuan-pengajuan": {
       title: "Persetujuan Pengajuan",
       subtitle: "Tinjau dan setujui/tolak pengajuan izin, sakit, cuti, dan perjalanan dinas.",
+    },
+    "perintah-perjalanan-dinas": {
+      title: "Perintah Perjalanan Dinas",
+      subtitle: "Buat dan kelola perintah perjalanan dinas (SPPD) beserta pembatalannya.",
     },
     "koreksi-absensi": {
       title: "Koreksi Absensi",
