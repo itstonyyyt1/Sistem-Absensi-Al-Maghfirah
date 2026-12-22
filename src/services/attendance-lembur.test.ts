@@ -615,6 +615,10 @@ describe('createAdminAttendanceCorrection (D-4)', () => {
       tanggal,
       status: 'hadir',
       jamMasuk: new Date(Date.UTC(2025, 5, 14, 1, 0, 0, 0)),
+      // Aturan baru: tanpa jamPulangBaru di input, koreksi lembur memakai
+      // jamPulang absensi yang sudah ada (16:00 WIB — di bawah seluruh nilai
+      // lembur yang diuji) agar validasi "lembur setelah pulang" lulus.
+      jamPulang: new Date(Date.UTC(2025, 5, 14, 9, 0, 0, 0)),
       jamPulangLembur: null,
     };
     const corr = {
@@ -699,21 +703,27 @@ describe('createAdminAttendanceCorrection (D-4)', () => {
     expect(formed.getUTCDate()).toBe(1);
   });
 
-  test.each(WIB_TIMES)('#15c: jamMasukLemburBaru %s → formed Date is valid', async (wib) => {
+  test.each(WIB_TIMES)('#15c: koreksi_pulang_lembur → field jamPulangLemburBaru valid; legacy jamMasukLemburBaru disimpan null (D-4)', async (wib) => {
     const tanggal = new Date(Date.UTC(2025, 5, 14, 17, 0, 0, 0));
     seedCorrectionMocks(tanggal);
 
     await createAdminAttendanceCorrection({
       employeeId: EMPLOYEE_ID,
       tanggal,
-      jenisKoreksi: 'koreksi_masuk_lembur',
+      jenisKoreksi: 'koreksi_pulang_lembur',
       deskripsi: 'Koreksi masuk lembur',
-      jamMasukLemburBaru: wib,
+      // jamPulang tetap (16:30) di bawah seluruh nilai lembur yang diuji
+      // (17:00/19:30/20:00) agar aturan "lembur setelah pulang" terpenuhi.
+      jamPulangBaru: '16:30',
+      jamPulangLemburBaru: wib,
       adminId: 'admin-1',
     } as any);
 
     const created = attendance_corrections.create.mock.calls[0][0].data;
-    const formed = created.jamMasukLemburBaru;
+    // D-4: koreksi lembur hanya menulis jamPulangLembur; field legacy
+    // jamMasukLemburBaru tidak ditulis oleh jenis mana pun → null.
+    expect(created.jamMasukLemburBaru).toBeNull();
+    const formed = created.jamPulangLemburBaru;
     expect(formed).toBeInstanceOf(Date);
     expect(Number.isNaN(formed.getTime())).toBe(false);
     const [hh, mm] = wib.split(':').map(Number);
@@ -793,7 +803,7 @@ describe('getAttendanceSummaryByMonth (D-3)', () => {
 // §4 : presentation-layer consistency (source-level assertions)
 // ═══════════════════════════════════════════════════════════════════════════
 describe('konsistensi lapisan tampilan (source-level)', () => {
-  test('#17: PDF detail hanya menampilkan kolom P.Lbr (jamPulangLembur)', () => {
+  test('#17: PDF detail hanya menampilkan kolom Pulang Lembur (jamPulangLembur)', () => {
     const src = readFileSync(
       path.resolve(process.cwd(), 'src/services/pdf-generator.service.ts'),
       'utf8',
@@ -802,7 +812,7 @@ describe('konsistensi lapisan tampilan (source-level)', () => {
     expect(src).not.toContain("'M.Lbr'");
     expect(src).not.toContain('jamMasukLembur');
     // Pulang Lembur (P.Lbr / jamPulangLembur) is kept
-    expect(src).toContain("'P.Lbr'");
+    expect(src).toContain('Pulang Lembur');
     expect(src).toContain('jamPulangLembur');
   });
 

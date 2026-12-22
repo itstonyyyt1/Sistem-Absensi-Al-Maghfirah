@@ -6,8 +6,9 @@
  *        koreksi admin diterapkan; hari libur rutin ditolak dengan
  *        `AttendanceCorrectionError` (statusCode 409) yang menyertakan
  *        daftar tanggal yang memang punya data.
- *  - P2/S1: `koreksi_pulang_lembur` menulis `jamPulang` reguler DAN
- *        `jamPulangLembur`, tanpa menyentuh status dasar (keputusan D-4).
+ *  - P2/S1: `koreksi_pulang_lembur` menulis `jamPulangLembur` dan hanya
+ *        menulis `jamPulang` reguler bila koreksi mengisinya; `jamPulang`
+ *        yang sudah ada di absensi tidak ditimpa (keputusan D-4).
  *  - S4: status re-eksistensi memakai jamMasuk + toleransiTerlambat
  *        (batas 08:00+15m: 08:15 hadir, 08:16 terlambat), dan
  *        `keterangan` tidak ditimpa saat status hadir.
@@ -357,11 +358,16 @@ describe('createAdminAttendanceCorrection (tanggal tanpa data → P1)', () => {
     expect(updateData.keterangan).toBe('Terlambat');
   });
 
-  test('koreksi_pulang (tanpa jamMasuk) → hanya jamPulang, status dasar tidak disentuh', async () => {
+  test('koreksi_pulang (jamMasuk sudah ada) → hanya jamPulang, status dasar tidak disentuh', async () => {
     freezeClockForDec();
     seedFlow({
       jenisKoreksi: 'koreksi_pulang',
       jamPulangBaru: new Date('1970-01-01T17:00:00.000Z'),
+    });
+    // Aturan baru: koreksi_pulang ditolak bila jamMasuk belum ada — baris
+    // harus sudah punya jamMasuk.
+    attendances.findFirst.mockResolvedValue({
+      jamMasuk: wibInstant(MONDAY_DEC_7_2026, '08:15'),
     });
 
     await createAdminAttendanceCorrection(
@@ -382,6 +388,10 @@ describe('createAdminAttendanceCorrection (tanggal tanpa data → P1)', () => {
       jamPulangBaru: new Date('1970-01-01T17:00:00.000Z'),
       jamPulangLemburBaru: new Date('1970-01-01T19:30:00.000Z'),
     });
+    // Aturan baru: koreksi_pulang_lembur ditolak bila jamMasuk belum ada.
+    attendances.findFirst.mockResolvedValue({
+      jamMasuk: wibInstant(MONDAY_DEC_7_2026, '08:15'),
+    });
 
     await createAdminAttendanceCorrection(
       makeInput({
@@ -399,6 +409,293 @@ describe('createAdminAttendanceCorrection (tanggal tanpa data → P1)', () => {
     expect(updateData).not.toHaveProperty('status');
     expect(updateData).not.toHaveProperty('keterangan');
     expect(updateData.dikoreksi).toBe(true);
+  });
+
+  test('rollback: attendances.update gagal di transaksi → create ditolak, koreksi tidak ditandai approved', async () => {
+    freezeClockForDec();
+    seedFlow({
+      jenisKoreksi: 'koreksi_masuk',
+      jamMasukBaru: new Date('1970-01-01T08:15:00.000Z'),
+    });
+    // Gagal saat apply koreksi ke baris (bukan P2002 → tidak memicu retry).
+    attendances.update.mockRejectedValueOnce(new Error('DB: gagal update attendances'));
+
+    await expect(
+      createAdminAttendanceCorrection(
+        makeInput({ jenisKoreksi: 'koreksi_masuk', jamMasukBaru: '08:15' }),
+      ),
+    ).rejects.toThrow('DB: gagal update attendances');
+
+    // Koreksi sempat dibuat, tetapi penanda approved (update setelah apply)
+    // tidak pernah dijalankan karena transaksi dibatalkan.
+    expect(attendance_corrections.create).toHaveBeenCalledTimes(1);
+    expect(attendance_corrections.update).not.toHaveBeenCalled();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Aturan validasi waktu koreksi (service) — penolakan SEBELUM menulis apa pun
+// ═══════════════════════════════════════════════════════════════════════════
+describe('Aturan validasi waktu koreksi (admin)', () => {
+  function seedFlowWithJamMasuk(correctionExtra: Record<string, unknown>) {
+    const row = newAttendanceRow(MONDAY_DEC_7_2026);
+    attendances.findFirst.mockResolvedValue({ ...row, jamMasuk: wibInstant(MONDAY_DEC_7_2026, '08:15') });
+    attendances.create.mockImplementation(({ data }: any) =>
+      Promise.resolve({ ...row, ...data }),
+    );
+    attendances.findUnique.mockResolvedValue(row);
+    attendance_corrections.create.mockImplementation(({ data: d }: any) =>
+      Promise.resolve({ id: CORRECTION_ID, ...d, status: 'pending' }),
+    );
+    attendance_corrections.findUnique.mockResolvedValue({
+      id: CORRECTION_ID,
+      employeeId: EMPLOYEE_ID,
+      attendanceId: 'att-new',
+      tanggal: MONDAY_DEC_7_2026,
+      jenisKoreksi: correctionExtra.jenisKoreksi ?? null,
+      jamMasukBaru: correctionExtra.jamMasukBaru ?? null,
+      jamPulangBaru: correctionExtra.jamPulangBaru ?? null,
+      jamMasukLemburBaru: correctionExtra.jamMasukLemburBaru ?? null,
+      jamPulangLemburBaru: correctionExtra.jamPulangLemburBaru ?? null,
+      status: 'pending',
+    });
+    return row;
+  }
+
+  test('tanggal masa depan (zona WIB; hari ini dibekukan ke 7 Des 2026) → ditolak, tanpa baris baru', async () => {
+    freezeClockForDec();
+    seedFlowWithJamMasuk({
+      jenisKoreksi: 'koreksi_masuk',
+      jamMasukBaru: new Date('1970-01-01T08:15:00.000Z'),
+    });
+
+    await expect(
+      createAdminAttendanceCorrection(
+        makeInput({
+          jenisKoreksi: 'koreksi_masuk',
+          jamMasukBaru: '08:15',
+          // 00:00 WIB 8 Des 2026 = sehari setelah "hari ini" WIB.
+          tanggal: new Date(Date.UTC(2026, 11, 7, 17, 0, 0, 0)),
+        }),
+      ),
+    ).rejects.toThrow('Tanggal tidak boleh berada di masa depan.');
+    expect(attendances.create).not.toHaveBeenCalled();
+    expect(attendance_corrections.create).not.toHaveBeenCalled();
+  });
+
+  test('koreksi_pulang tanpa jamMasuk → ditolak sebelum P1 (tidak meninggalkan baris baru)', async () => {
+    freezeClockForDec();
+    seedFlowWithJamMasuk({
+      jenisKoreksi: 'koreksi_pulang',
+      jamPulangBaru: new Date('1970-01-01T17:00:00.000Z'),
+    });
+    attendances.findFirst.mockResolvedValue(null);
+
+    await expect(
+      createAdminAttendanceCorrection(
+        makeInput({ jenisKoreksi: 'koreksi_pulang', jamPulangBaru: '17:00' }),
+      ),
+    ).rejects.toThrow('Jam masuk belum ada. Gunakan Koreksi Absen Keduanya.');
+    expect(attendances.create).not.toHaveBeenCalled();
+    expect(attendance_corrections.create).not.toHaveBeenCalled();
+  });
+
+  test('koreksi_pulang_lembur tanpa jamMasuk → ditolak sebelum P1', async () => {
+    freezeClockForDec();
+    seedFlowWithJamMasuk({
+      jenisKoreksi: 'koreksi_pulang_lembur',
+      jamPulangBaru: new Date('1970-01-01T17:00:00.000Z'),
+      jamPulangLemburBaru: new Date('1970-01-01T19:30:00.000Z'),
+    });
+    attendances.findFirst.mockResolvedValue(null);
+
+    await expect(
+      createAdminAttendanceCorrection(
+        makeInput({
+          jenisKoreksi: 'koreksi_pulang_lembur',
+          jamPulangBaru: '17:00',
+          jamPulangLemburBaru: '19:30',
+        }),
+      ),
+    ).rejects.toThrow('Jam masuk belum ada. Gunakan Koreksi Absen Keduanya.');
+    expect(attendances.create).not.toHaveBeenCalled();
+    expect(attendance_corrections.create).not.toHaveBeenCalled();
+  });
+
+  test('jam pulang ≤ jam masuk (koreksi_keduanya) → ditolak', async () => {
+    freezeClockForDec();
+    seedFlowWithJamMasuk({
+      jenisKoreksi: 'koreksi_keduanya',
+      jamMasukBaru: new Date('1970-01-01T09:00:00.000Z'),
+      jamPulangBaru: new Date('1970-01-01T08:30:00.000Z'),
+    });
+
+    await expect(
+      createAdminAttendanceCorrection(
+        makeInput({
+          jenisKoreksi: 'koreksi_keduanya',
+          jamMasukBaru: '09:00',
+          jamPulangBaru: '08:30',
+        }),
+      ),
+    ).rejects.toThrow('Jam pulang harus setelah jam masuk.');
+    expect(attendance_corrections.create).not.toHaveBeenCalled();
+  });
+
+  test('jam pulang lembur ≤ jam pulang → ditolak', async () => {
+    freezeClockForDec();
+    seedFlowWithJamMasuk({
+      jenisKoreksi: 'koreksi_pulang_lembur',
+      jamPulangBaru: new Date('1970-01-01T19:30:00.000Z'),
+      jamPulangLemburBaru: new Date('1970-01-01T19:00:00.000Z'),
+    });
+
+    await expect(
+      createAdminAttendanceCorrection(
+        makeInput({
+          jenisKoreksi: 'koreksi_pulang_lembur',
+          jamPulangBaru: '19:30',
+          jamPulangLemburBaru: '19:00',
+        }),
+      ),
+    ).rejects.toThrow('Jam pulang lembur harus setelah jam pulang.');
+    expect(attendance_corrections.create).not.toHaveBeenCalled();
+  });
+
+  test('jam pulang lembur 20:01 → ditolak; tepat 20:00 masih boleh', async () => {
+    freezeClockForDec();
+    seedFlowWithJamMasuk({
+      jenisKoreksi: 'koreksi_pulang_lembur',
+      jamPulangBaru: new Date('1970-01-01T17:00:00.000Z'),
+      jamPulangLemburBaru: new Date('1970-01-01T20:01:00.000Z'),
+    });
+
+    await expect(
+      createAdminAttendanceCorrection(
+        makeInput({
+          jenisKoreksi: 'koreksi_pulang_lembur',
+          jamPulangBaru: '17:00',
+          jamPulangLemburBaru: '20:01',
+        }),
+      ),
+    ).rejects.toThrow('Jam pulang lembur maksimal 20:00 WIB.');
+    expect(attendance_corrections.create).not.toHaveBeenCalled();
+
+    // Batas inklusif: 20:00 lulus.
+    seedFlowWithJamMasuk({
+      jenisKoreksi: 'koreksi_pulang_lembur',
+      jamPulangBaru: new Date('1970-01-01T17:00:00.000Z'),
+      jamPulangLemburBaru: new Date('1970-01-01T20:00:00.000Z'),
+    });
+    const ok = await createAdminAttendanceCorrection(
+      makeInput({
+        jenisKoreksi: 'koreksi_pulang_lembur',
+        jamPulangBaru: '17:00',
+        jamPulangLemburBaru: '20:00',
+      }),
+    );
+    expect(ok.status).toBe('approved');
+  });
+
+  test('koreksi_pulang_lembur tanpa jamPulangBaru, absensi tanpa jamPulang → ditolak 400 (jamPulangBaru wajib)', async () => {
+    freezeClockForDec();
+    // findFirst: baris absen sudah ada (jamMasuk 08:15) tetapi jamPulang null.
+    seedFlowWithJamMasuk({
+      jenisKoreksi: 'koreksi_pulang_lembur',
+      jamPulangLemburBaru: new Date('1970-01-01T19:30:00.000Z'),
+    });
+
+    await expect(
+      createAdminAttendanceCorrection(
+        makeInput({
+          jenisKoreksi: 'koreksi_pulang_lembur',
+          jamPulangLemburBaru: '19:30',
+        }),
+      ),
+    ).rejects.toThrow('Jam pulang baru wajib diisi karena absensi belum memiliki jam pulang.');
+    expect(attendances.create).not.toHaveBeenCalled();
+    expect(attendance_corrections.create).not.toHaveBeenCalled();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Aturan baru: koreksi_pulang_lembur — jamPulangBaru opsional; jamPulang
+// yang sudah ada di absensi dipakai dan tidak ditimpa.
+// ═══════════════════════════════════════════════════════════════════════════
+describe('koreksi_pulang_lembur: jamPulangBaru opsional', () => {
+  /** Baris absen yang sudah punya jamMasuk + jamPulang (nilai WIB bebas). */
+  function seedFlowDenganJamPulang(jamPulangWib: string, correctionExtra: Record<string, unknown>) {
+    const row = newAttendanceRow(MONDAY_DEC_7_2026);
+    attendances.findFirst.mockResolvedValue({
+      ...row,
+      jamMasuk: wibInstant(MONDAY_DEC_7_2026, '08:15'),
+      jamPulang: wibInstant(MONDAY_DEC_7_2026, jamPulangWib),
+    });
+    attendances.create.mockImplementation(({ data }: any) =>
+      Promise.resolve({ ...row, ...data }),
+    );
+    attendances.findUnique.mockResolvedValue(row);
+    attendance_corrections.create.mockImplementation(({ data: d }: any) =>
+      Promise.resolve({ id: CORRECTION_ID, ...d, status: 'pending' }),
+    );
+    attendance_corrections.findUnique.mockResolvedValue({
+      id: CORRECTION_ID,
+      employeeId: EMPLOYEE_ID,
+      attendanceId: 'att-new',
+      tanggal: MONDAY_DEC_7_2026,
+      jenisKoreksi: correctionExtra.jenisKoreksi ?? null,
+      jamMasukBaru: correctionExtra.jamMasukBaru ?? null,
+      jamPulangBaru: correctionExtra.jamPulangBaru ?? null,
+      jamMasukLemburBaru: correctionExtra.jamMasukLemburBaru ?? null,
+      jamPulangLemburBaru: correctionExtra.jamPulangLemburBaru ?? null,
+      status: 'pending',
+    });
+    return row;
+  }
+
+  test('tanpa jamPulangBaru → jamPulang yang ada dipakai, tidak ditimpa, jamPulangLembur diterapkan', async () => {
+    freezeClockForDec();
+    seedFlowDenganJamPulang('17:00', {
+      jenisKoreksi: 'koreksi_pulang_lembur',
+      jamPulangLemburBaru: new Date('1970-01-01T19:30:00.000Z'),
+    });
+
+    const result = await createAdminAttendanceCorrection(
+      makeInput({
+        jenisKoreksi: 'koreksi_pulang_lembur',
+        jamPulangLemburBaru: '19:30',
+      }),
+    );
+
+    expect(result.status).toBe('approved');
+    // Koreksi menyimpan jamPulangBaru null (opsional → tidak diisi).
+    const createCall = attendance_corrections.create.mock.calls[0][0].data;
+    expect(createCall.jamPulangBaru).toBeNull();
+    expect(createCall.jamPulangLemburBaru).toEqual(new Date('1970-01-01T19:30:00.000Z'));
+    // Apply: hanya jamPulangLembur yang ditulis; jamPulang yang ada
+    // dipertahankan (tidak ada kunci jamPulang di data update).
+    const updateData = attendances.update.mock.calls[0][0].data;
+    expect(updateData.jamPulangLembur).toEqual(wibInstant(MONDAY_DEC_7_2026, '19:30'));
+    expect(updateData).not.toHaveProperty('jamPulang');
+    expect(updateData.dikoreksi).toBe(true);
+  });
+
+  test('lembur ≤ jamPulang yang sudah ada (tanpa jamPulangBaru) → ditolak', async () => {
+    freezeClockForDec();
+    seedFlowDenganJamPulang('19:30', {
+      jenisKoreksi: 'koreksi_pulang_lembur',
+      jamPulangLemburBaru: new Date('1970-01-01T19:00:00.000Z'),
+    });
+
+    await expect(
+      createAdminAttendanceCorrection(
+        makeInput({
+          jenisKoreksi: 'koreksi_pulang_lembur',
+          jamPulangLemburBaru: '19:00',
+        }),
+      ),
+    ).rejects.toThrow('Jam pulang lembur harus setelah jam pulang.');
+    expect(attendance_corrections.create).not.toHaveBeenCalled();
   });
 });
 
@@ -501,6 +798,156 @@ describe('S3: updateAttendanceCorrectionStatus', () => {
     expect(result.approvedAt).toBeNull();
     expect(attendances.update).not.toHaveBeenCalled();
   });
+
+  test('approve koreksi_pulang dengan jamMasuk belum ada → ditolak, status tetap pending, attendance tidak disentuh', async () => {
+    freezeClockForDec();
+    seedStatusFlow();
+    attendance_corrections.findUnique.mockResolvedValue({
+      id: CORRECTION_ID,
+      employeeId: EMPLOYEE_ID,
+      attendanceId: ATTENDANCE_ID,
+      tanggal: MONDAY_DEC_7_2026,
+      jenisKoreksi: 'koreksi_pulang',
+      jamMasukBaru: null,
+      jamPulangBaru: new Date('1970-01-01T17:00:00.000Z'),
+      jamMasukLemburBaru: null,
+      jamPulangLemburBaru: null,
+      status: 'pending',
+      attendances: {
+        id: ATTENDANCE_ID,
+        jamMasuk: null,
+        jamPulang: null,
+        jamMasukLembur: null,
+        jamPulangLembur: null,
+      },
+    });
+
+    await expect(
+      updateAttendanceCorrectionStatus(CORRECTION_ID, ADMIN_ID, {
+        status: 'approved',
+      } as any),
+    ).rejects.toThrow('Jam masuk belum ada. Gunakan Koreksi Absen Keduanya.');
+    // Penolakan aturan waktu terjadi SEBELUM transisi: baris tetap pending.
+    expect(attendance_corrections.updateMany).not.toHaveBeenCalled();
+    expect(attendances.update).not.toHaveBeenCalled();
+  });
+
+  test('approve koreksi_pulang_lembur dengan lembur > 20:00 (tersimpan) → ditolak, status tetap pending', async () => {
+    freezeClockForDec();
+    seedStatusFlow();
+    attendance_corrections.findUnique.mockResolvedValue({
+      id: CORRECTION_ID,
+      employeeId: EMPLOYEE_ID,
+      attendanceId: ATTENDANCE_ID,
+      tanggal: MONDAY_DEC_7_2026,
+      jenisKoreksi: 'koreksi_pulang_lembur',
+      jamMasukBaru: null,
+      jamPulangBaru: new Date('1970-01-01T17:00:00.000Z'),
+      jamMasukLemburBaru: null,
+      jamPulangLemburBaru: new Date('1970-01-01T21:00:00.000Z'),
+      status: 'pending',
+      attendances: {
+        id: ATTENDANCE_ID,
+        jamMasuk: wibInstant(MONDAY_DEC_7_2026, '08:15'),
+        jamPulang: null,
+        jamMasukLembur: null,
+        jamPulangLembur: null,
+      },
+    });
+
+    await expect(
+      updateAttendanceCorrectionStatus(CORRECTION_ID, ADMIN_ID, {
+        status: 'approved',
+      } as any),
+    ).rejects.toThrow('Jam pulang lembur maksimal 20:00 WIB.');
+    expect(attendance_corrections.updateMany).not.toHaveBeenCalled();
+    expect(attendances.update).not.toHaveBeenCalled();
+  });
+
+  test('koreksi lembur jamPulangBaru null + absensi tanpa jamPulang → ditolak 400, status tetap pending', async () => {
+    freezeClockForDec();
+    seedStatusFlow();
+    attendance_corrections.findUnique.mockResolvedValue({
+      id: CORRECTION_ID,
+      employeeId: EMPLOYEE_ID,
+      attendanceId: ATTENDANCE_ID,
+      tanggal: MONDAY_DEC_7_2026,
+      jenisKoreksi: 'koreksi_pulang_lembur',
+      jamMasukBaru: null,
+      jamPulangBaru: null,
+      jamMasukLemburBaru: null,
+      jamPulangLemburBaru: new Date('1970-01-01T19:30:00.000Z'),
+      status: 'pending',
+      attendances: {
+        id: ATTENDANCE_ID,
+        jamMasuk: wibInstant(MONDAY_DEC_7_2026, '08:15'),
+        jamPulang: null,
+        jamMasukLembur: null,
+        jamPulangLembur: null,
+      },
+    });
+
+    await expect(
+      updateAttendanceCorrectionStatus(CORRECTION_ID, ADMIN_ID, {
+        status: 'approved',
+      } as any),
+    ).rejects.toThrow('Jam pulang baru wajib diisi karena absensi belum memiliki jam pulang.');
+    expect(attendance_corrections.updateMany).not.toHaveBeenCalled();
+    expect(attendances.update).not.toHaveBeenCalled();
+  });
+
+  test('koreksi lembur jamPulangBaru null + absensi sudah punya jamPulang → approved, jamPulang dipertahankan', async () => {
+    freezeClockForDec();
+    seedStatusFlow();
+    attendance_corrections.findUnique.mockResolvedValue({
+      id: CORRECTION_ID,
+      employeeId: EMPLOYEE_ID,
+      attendanceId: ATTENDANCE_ID,
+      tanggal: MONDAY_DEC_7_2026,
+      jenisKoreksi: 'koreksi_pulang_lembur',
+      jamMasukBaru: null,
+      jamPulangBaru: null,
+      jamMasukLemburBaru: null,
+      jamPulangLemburBaru: new Date('1970-01-01T19:30:00.000Z'),
+      status: 'pending',
+      attendances: {
+        id: ATTENDANCE_ID,
+        tanggal: MONDAY_DEC_7_2026,
+        jamMasuk: wibInstant(MONDAY_DEC_7_2026, '08:15'),
+        jamPulang: wibInstant(MONDAY_DEC_7_2026, '17:00'),
+        jamMasukLembur: null,
+        jamPulangLembur: null,
+      },
+    });
+
+    const result = await updateAttendanceCorrectionStatus(CORRECTION_ID, ADMIN_ID, {
+      status: 'approved',
+    } as any);
+
+    expect(result.status).toBe('approved');
+    expect(attendances.update).toHaveBeenCalledTimes(1);
+    const updateData = attendances.update.mock.calls[0][0].data;
+    expect(updateData.jamPulangLembur).toEqual(wibInstant(MONDAY_DEC_7_2026, '19:30'));
+    // jamPulang reguler tidak ditimpa (tidak ada kuncinya di data update).
+    expect(updateData).not.toHaveProperty('jamPulang');
+  });
+
+  test('rollback: attendances.update gagal di transaksi → approve ditolak, koreksi tetap pending', async () => {
+    freezeClockForDec();
+    seedStatusFlow();
+    attendances.update.mockRejectedValueOnce(new Error('DB: gagal update attendances'));
+
+    await expect(
+      updateAttendanceCorrectionStatus(CORRECTION_ID, ADMIN_ID, {
+        status: 'approved',
+      } as any),
+    ).rejects.toThrow('DB: gagal update attendances');
+
+    // Guard pending sempat dijalankan di dalam transaksi; tulis terakhir
+    // (penetapan approved) tidak pernah mencapai karena transaksi gagal.
+    expect(attendance_corrections.updateMany).toHaveBeenCalledTimes(1);
+    expect(attendance_corrections.update).not.toHaveBeenCalled();
+  });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -575,14 +1022,15 @@ describe('Regression: stale keterangan "Tidak Hadir" cleared on koreksi_masuk �
     expect(updateData.keterangan).toBe('Terlambat');
   });
 
-  test('(c) full two-correction sequence: koreksi_pulang first (no status/keterangan), then koreksi_masuk on "Tidak Hadir" row → final update writes hadir and clears keterangan', async () => {
+  test('(c) full two-correction sequence: koreksi_pulang first (row sudah punya jamMasuk; no status/keterangan), then koreksi_masuk on "Tidak Hadir" row → final update writes hadir and clears keterangan', async () => {
     freezeClockForDec();
-    // First correction: koreksi_pulang
+    // First correction: koreksi_pulang — aturan baru: baris harus sudah
+    // punya jamMasuk, jadi row di-seed via findFirst (bukan P1 create).
     const row = newAttendanceRow(MONDAY_DEC_7_2026, 'Tidak Hadir');
-    attendances.findFirst.mockResolvedValue(null);
-    attendances.create.mockImplementation(({ data }: any) =>
-      Promise.resolve({ ...row, ...data }),
-    );
+    attendances.findFirst.mockResolvedValue({
+      ...row,
+      jamMasuk: wibInstant(MONDAY_DEC_7_2026, '08:15'),
+    });
     attendances.findUnique.mockResolvedValue(row);
 
     // koreksi_pulang correction

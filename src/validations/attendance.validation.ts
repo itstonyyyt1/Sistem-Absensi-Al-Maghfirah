@@ -31,6 +31,40 @@ export const createAttendanceCorrectionSchema = z.object({
 }).refine(
   (data) => data.tanggal instanceof Date && !isNaN(data.tanggal.getTime()),
   { message: 'Tanggal tidak valid' }
+).refine(
+  (data) => {
+    // jamMasukBaru wajib untuk jenis koreksi yang menulis jam masuk
+    if (['koreksi_masuk', 'koreksi_keduanya'].includes(data.jenisKoreksi)) {
+      return !!data.jamMasukBaru && data.jamMasukBaru.trim().length > 0;
+    }
+    return true;
+  },
+  { message: 'Waktu masuk baru harus diisi untuk jenis koreksi ini', path: ['jamMasukBaru'] }
+).refine(
+  (data) => {
+    // jamPulangBaru wajib untuk jenis koreksi yang menulis jam pulang
+    if (['koreksi_pulang', 'koreksi_keduanya'].includes(data.jenisKoreksi)) {
+      return !!data.jamPulangBaru && data.jamPulangBaru.trim().length > 0;
+    }
+    return true;
+  },
+  { message: 'Waktu pulang baru harus diisi untuk jenis koreksi ini', path: ['jamPulangBaru'] }
+).refine(
+  (data) => {
+    if (data.jamMasukBaru && !isValidTimeFormat(data.jamMasukBaru)) {
+      return false;
+    }
+    return true;
+  },
+  { message: 'Format waktu masuk baru tidak valid. Gunakan format HH:MM (contoh: 08:30)', path: ['jamMasukBaru'] }
+).refine(
+  (data) => {
+    if (data.jamPulangBaru && !isValidTimeFormat(data.jamPulangBaru)) {
+      return false;
+    }
+    return true;
+  },
+  { message: 'Format waktu pulang baru tidak valid. Gunakan format HH:MM (contoh: 17:30)', path: ['jamPulangBaru'] }
 );
 
 // Schema untuk membuat attendance correction oleh admin
@@ -67,7 +101,9 @@ export const createAdminAttendanceCorrectionSchema = z.object({
   { message: 'Waktu masuk baru harus diisi untuk jenis koreksi ini', path: ['jamMasukBaru'] }
 ).refine(
   (data) => {
-    if (['koreksi_pulang', 'koreksi_keduanya', 'koreksi_pulang_lembur'].includes(data.jenisKoreksi)) {
+    // koreksi_pulang_lembur: jamPulangBaru opsional (wajib hanya bila
+    // absensi tanggal itu belum punya jamPulang — dicek di service).
+    if (['koreksi_pulang', 'koreksi_keduanya'].includes(data.jenisKoreksi)) {
       return !!data.jamPulangBaru && data.jamPulangBaru.trim().length > 0;
     }
     return true;

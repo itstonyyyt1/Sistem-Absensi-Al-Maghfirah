@@ -3,6 +3,43 @@ import { formatTimeInJakarta } from '@/lib/utils';
 
 let pdfMakeInstance: any;
 
+// Identik dengan kop surat SPPD (sppd-pdf.service.ts): gambar /sppd-kop.png
+// disematkan sebagai header di setiap halaman, top margin 180.
+const KOP_PATH = '/sppd-kop.png';
+
+let kopDataUrl: string | null = null;
+
+/**
+ * Muat gambar kop sekali, ubah ke data URL (base64), dan cache hasilnya.
+ * pdfmake di browser menolak path file ("file paths are not supported
+ * outside of Node"), sehingga kop harus disematkan sebagai data URL.
+ */
+async function loadKopImage(): Promise<string> {
+  if (kopDataUrl) return kopDataUrl;
+  const res = await fetch(KOP_PATH);
+  if (!res.ok) throw new Error(`Gagal memuat ${KOP_PATH} (HTTP ${res.status})`);
+  const blob = await res.blob();
+  const base64 = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+  kopDataUrl = base64;
+  return kopDataUrl;
+}
+
+/** Definisi header (kop surat) yang sama dengan PDF SPPD. */
+function buildKopHeader(kopImage?: string): any {
+  return () => ({
+    image: kopImage ?? KOP_PATH,
+    // Sumber PNG 3816px lebar, jadi skala ke 420pt (±720 PPI) tetap tajam.
+    width: 420,
+    alignment: 'left',
+    margin: [0, 15, 0, 0],
+  });
+}
+
 // Lazily load pdfmake only on the client to avoid SSR errors in Next.js.
 // The browser build uses the bundled Roboto fonts as its default, but the font
 // data (virtual file system) is NOT registered automatically — without it,
@@ -104,7 +141,7 @@ export async function generateLaporanRekapPdf(
     hariKerja?: number;
   }
 ): Promise<void> {
-  const pdfMake = await loadPdfMake();
+  const [pdfMake, kopImage] = await Promise.all([loadPdfMake(), loadKopImage()]);
   const bulanNama = [
     'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
     'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
@@ -117,7 +154,8 @@ export async function generateLaporanRekapPdf(
 
   const docDefinition: any = {
     pageSize: 'a4',
-    pageMargins: [40, 60, 40, 60],
+    pageMargins: [40, 180, 40, 60],
+    header: buildKopHeader(kopImage),
     content: [
       // Header
       {
@@ -156,7 +194,7 @@ export async function generateLaporanRekapPdf(
       {
         table: {
           headerRows: 1,
-          widths: ['3%', '16%', '9%', '14%', '6%', '6%', '6%', '5%', '5%', '5%', '6%', '6%'],
+          widths: ['4%', '11%', '9%', '10%', '6%', '9%', '11%', '5%', '5%', '5%', '16%', '9%'],
           body: [
             // Header row
             [
@@ -165,12 +203,12 @@ export async function generateLaporanRekapPdf(
               { text: 'NIP', style: 'tableHeader' },
               { text: 'Jabatan', style: 'tableHeader' },
               { text: 'Hadir', style: 'tableHeader' },
-              { text: 'Tlmbt', style: 'tableHeader' },
-              { text: 'T.Hdr', style: 'tableHeader' },
+              { text: 'Terlambat', style: 'tableHeader' },
+              { text: 'Tidak Hadir', style: 'tableHeader' },
               { text: 'Izin', style: 'tableHeader' },
               { text: 'Sakit', style: 'tableHeader' },
               { text: 'Cuti', style: 'tableHeader' },
-              { text: 'P. Dinas', style: 'tableHeader' },
+              { text: 'Perjalanan Dinas', style: 'tableHeader' },
               { text: 'Lembur', style: 'tableHeader' }
             ],
             // Data rows
@@ -195,8 +233,8 @@ export async function generateLaporanRekapPdf(
           vLineWidth: (i: number, node: any) => (i === 0 || i === node.table.widths.length) ? 1 : 0.5,
           hLineColor: (i: number) => (i === 0 || i === 1) ? '#1e3a8a' : '#cbd5e1',
           vLineColor: (i: number) => '#cbd5e1',
-          paddingLeft: (i: number) => 4,
-          paddingRight: (i: number) => 4,
+          paddingLeft: (i: number) => 2,
+          paddingRight: (i: number) => 2,
           paddingTop: (i: number) => 5,
           paddingBottom: (i: number) => 5,
         }
@@ -236,7 +274,8 @@ export async function generateLaporanRekapPdf(
         bold: true,
         color: '#ffffff',
         fillColor: '#1e40af',
-        alignment: 'center'
+        alignment: 'center',
+        noWrap: true
       }
     },
     defaultStyle: {
@@ -270,7 +309,7 @@ export async function generateDetailLaporanPdf(
     totalHari: number;
   }
 ): Promise<void> {
-  const pdfMake = await loadPdfMake();
+  const [pdfMake, kopImage] = await Promise.all([loadPdfMake(), loadKopImage()]);
   const bulanNama = [
     'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
     'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
@@ -283,7 +322,8 @@ export async function generateDetailLaporanPdf(
 
   const docDefinition: any = {
     pageSize: 'a4',
-    pageMargins: [40, 60, 40, 60],
+    pageMargins: [40, 180, 40, 60],
+    header: buildKopHeader(kopImage),
     content: [
       // Header
       {
@@ -333,7 +373,7 @@ export async function generateDetailLaporanPdf(
       {
         table: {
           headerRows: 1,
-          widths: ['4%', '15%', '10%', '10%', '10%', '10%', '41%'],
+          widths: ['5%', '12%', '9%', '11%', '12%', '14%', '37%'],
           body: [
             // Header row
             [
@@ -342,7 +382,7 @@ export async function generateDetailLaporanPdf(
               { text: 'Hari', style: 'tableHeader' },
               { text: 'Masuk', style: 'tableHeader' },
               { text: 'Pulang', style: 'tableHeader' },
-              { text: 'P.Lbr', style: 'tableHeader' },
+              { text: 'Pulang Lembur', style: 'tableHeader' },
               { text: 'Status / Keterangan', style: 'tableHeader' }
             ],
             // Data rows with monthly dividers
@@ -421,7 +461,8 @@ export async function generateDetailLaporanPdf(
         bold: true,
         color: '#ffffff',
         fillColor: '#1e40af',
-        alignment: 'center'
+        alignment: 'center',
+        noWrap: true
       },
       tdStatus: {
         fontSize: 7

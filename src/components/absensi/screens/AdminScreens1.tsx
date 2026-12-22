@@ -959,6 +959,8 @@ export function KoreksiAbsensi() {
     pulang: "17:00",
     pulangLembur: "",
   });
+  // Nilai awal form — dipakai untuk reset oleh tombol Batal dan setelah simpan sukses.
+  const initialWaktuKoreksi = { masuk: "08:00", pulang: "17:00", pulangLembur: "" };
   const [selectedEmployeeId, setSelectedEmployeeId] = React.useState("");
   const [selectedEmployeeJabatan, setSelectedEmployeeJabatan] = React.useState("");
   const [tanggalAbsen, setTanggalAbsen] = React.useState(getCurrentDateInJakarta());
@@ -968,12 +970,28 @@ export function KoreksiAbsensi() {
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [errorMessage, setErrorMessage] = React.useState("");
   const [availableDates, setAvailableDates] = React.useState<string[]>([]);
+  // Tanggal-tanggal yang absensinya sudah memiliki jamPulang (dipakai untuk
+  // menentukan apakah field "Waktu Pulang" wajib ditampil/diisi pada koreksi
+  // pulang lembur).
+  const [tanggalPulangSudahAda, setTanggalPulangSudahAda] = React.useState<string[]>([]);
   const [routineHolidayDays, setRoutineHolidayDays] = React.useState<string[]>([]);
   const [specificHolidays, setSpecificHolidays] = React.useState<
     Array<{ nama: string; tanggalMulai: string; tanggalSelesai: string; jenis: string }>
   >([]);
   const [isLoadingAvailableDates, setIsLoadingAvailableDates] = React.useState(false);
   const [correctionErrorDates, setCorrectionErrorDates] = React.useState<string[] | null>(null);
+
+  // Tanggal maksimal input Tanggal Absen = hari ini (zona Asia/Jakarta).
+  const tanggalMaksAbsen = getCurrentDateInJakarta();
+
+  const resetForm = () => {
+    setKoreksiType("koreksi-masuk");
+    setWaktuKoreksi(initialWaktuKoreksi);
+    setTanggalAbsen(getCurrentDateInJakarta());
+    setAlasanKoreksi("");
+    setErrorMessage("");
+    setCorrectionErrorDates(null);
+  };
 
   // Load employees on component mount
   React.useEffect(() => {
@@ -1010,6 +1028,7 @@ export function KoreksiAbsensi() {
   React.useEffect(() => {
     if (!selectedEmployeeId) {
       setAvailableDates([]);
+      setTanggalPulangSudahAda([]);
       return;
     }
     let cancelled = false;
@@ -1030,6 +1049,7 @@ export function KoreksiAbsensi() {
       if (cancelled) return;
       const [historyResult, holidaysResult, ...specificResults] = results;
       const dates = new Set<string>();
+      const pulangDates = new Set<string>();
       if (historyResult.status === 'fulfilled') {
         const rows = historyResult.value?.data;
         if (Array.isArray(rows)) {
@@ -1041,11 +1061,14 @@ export function KoreksiAbsensi() {
               const yyyy = wib.getUTCFullYear();
               const mm = String(wib.getUTCMonth() + 1).padStart(2, '0');
               const dd = String(wib.getUTCDate()).padStart(2, '0');
-              dates.add(`${yyyy}-${mm}-${dd}`);
+              const key = `${yyyy}-${mm}-${dd}`;
+              dates.add(key);
+              if (row.jamPulang) pulangDates.add(key);
             }
           }
         }
         setAvailableDates(Array.from(dates).sort());
+        setTanggalPulangSudahAda(Array.from(pulangDates).sort());
       }
       if (holidaysResult.status === 'fulfilled') {
         const namaHari = holidaysResult.value?.data?.namaHari;
@@ -1075,11 +1098,25 @@ export function KoreksiAbsensi() {
 
   // Pemetaan jenis koreksi ke field waktu yang harus ditampilkan.
   // - Waktu Masuk muncul pada: koreksi-masuk & koreksi-keduanya
-  // - Waktu Pulang muncul pada: koreksi-pulang & koreksi-keduanya
-  // - Waktu Pulang Lembur muncul pada: koreksi-pulang-lembur
+  // - Waktu Pulang muncul pada: koreksi-pulang, koreksi-keduanya; untuk
+  //   koreksi-pulang-lembur hanya bila tanggal terpilih BELUM punya jamPulang
+  //   (jika sudah ada, nilai yang ada dipertahankan oleh server)
+  // - Waktu Pulang Lembur muncul pada: koreksi-pulang-lembur (selalu)
+  const tanggalTerpilihPulangSudahAda = tanggalPulangSudahAda.includes(tanggalAbsen);
+  const lemburButuhIsiJamPulang =
+    koreksiType === "koreksi-pulang-lembur" && !tanggalTerpilihPulangSudahAda;
   const tampilkanWaktuMasuk = ["koreksi-masuk", "koreksi-keduanya"].includes(koreksiType);
-  const tampilkanWaktuPulang = ["koreksi-pulang", "koreksi-keduanya"].includes(koreksiType);
+  const tampilkanWaktuPulang =
+    ["koreksi-pulang", "koreksi-keduanya"].includes(koreksiType) || lemburButuhIsiJamPulang;
   const tampilkanWaktuPulangLembur = ["koreksi-pulang-lembur"].includes(koreksiType);
+
+  // Error per-field: jam pulang lembur melebihi batas maksimal 20:00 WIB.
+  // Format HH:MM sudah zero-padded, jadi perbandingan string sudah sesuai.
+  const lemburMaksimal = "20:00";
+  const isPulangLemburTerlaluLambat =
+    tampilkanWaktuPulangLembur &&
+    waktuKoreksi.pulangLembur !== "" &&
+    waktuKoreksi.pulangLembur > lemburMaksimal;
 
   // Deteksi apakah tanggal terpilih jatuh pada hari libur rutin (dihitung dalam zona WIB).
   // `tanggalAbsen` adalah tanggal kalender "YYYY-MM-DD", jadi langsung pakai
@@ -1191,13 +1228,21 @@ export function KoreksiAbsensi() {
                   setIsSubmitting(false);
                   return;
                 }
-                if (!waktuKoreksi.pulang && ["koreksi-pulang", "koreksi-keduanya"].includes(koreksiType)) {
+                if (
+                  !waktuKoreksi.pulang &&
+                  (["koreksi-pulang", "koreksi-keduanya"].includes(koreksiType) || lemburButuhIsiJamPulang)
+                ) {
                   setErrorMessage("Waktu pulang harus diisi");
                   setIsSubmitting(false);
                   return;
                 }
                 if (!waktuKoreksi.pulangLembur && ["koreksi-pulang-lembur"].includes(koreksiType)) {
                   setErrorMessage("Waktu pulang lembur harus diisi");
+                  setIsSubmitting(false);
+                  return;
+                }
+                if (isPulangLemburTerlaluLambat) {
+                  setErrorMessage(`Jam pulang lembur maksimal ${lemburMaksimal} WIB`);
                   setIsSubmitting(false);
                   return;
                 }
@@ -1213,7 +1258,14 @@ export function KoreksiAbsensi() {
                       jenisKoreksi: koreksiType,
                       deskripsi: alasanKoreksi || `Koreksi admin: ${koreksiType}`,
                       jamMasukBaru: waktuKoreksi.masuk || null,
-                      jamPulangBaru: waktuKoreksi.pulang || null,
+                      // Untuk koreksi pulang lembur, bila tanggal terpilih sudah
+                      // punya jamPulang field-nya disembunyikan dan nilai lama
+                      // (bisa tersisa dari tanggal lain) JANGAN dikirim — server
+                      // mempertahankan jamPulang yang ada.
+                      jamPulangBaru:
+                        koreksiType === "koreksi-pulang-lembur" && tanggalTerpilihPulangSudahAda
+                          ? null
+                          : waktuKoreksi.pulang || null,
                       jamPulangLemburBaru: waktuKoreksi.pulangLembur || null,
                     }),
                   });
@@ -1232,6 +1284,7 @@ export function KoreksiAbsensi() {
                   }
 
                   setShowSuccess(true);
+                  resetForm();
                 } catch (error) {
                   setErrorMessage(error instanceof Error ? error.message : 'Terjadi kesalahan');
                 } finally {
@@ -1276,7 +1329,7 @@ export function KoreksiAbsensi() {
                 </Field>
                 <div>
                   <Field label="Tanggal Absen" required>
-                    <TextInput icon={CalendarDays} type="date" value={tanggalAbsen} onChange={(e) => setTanggalAbsen(e.target.value)} />
+                    <TextInput icon={CalendarDays} type="date" value={tanggalAbsen} onChange={(e) => setTanggalAbsen(e.target.value)} max={tanggalMaksAbsen} />
                   </Field>
                   {selectedEmployeeId && (
                     <div className="mt-2 space-y-1.5 text-xs">
@@ -1355,7 +1408,7 @@ export function KoreksiAbsensi() {
                   </Field>
                 )}
                 {tampilkanWaktuPulangLembur && (
-                  <Field label="Waktu Pulang Lembur Seharusnya" required hint="Format 24 jam (HH:MM)">
+                  <Field label="Waktu Pulang Lembur Seharusnya" required hint={`Format 24 jam (HH:MM) · Maksimal ${lemburMaksimal} WIB`}>
                     <TextInput
                       icon={Clock}
                       type="text"
@@ -1369,6 +1422,11 @@ export function KoreksiAbsensi() {
                       pattern="^([01]?\d|2[0-3]):[0-5]\d$"
                       required
                     />
+                    {isPulangLemburTerlaluLambat && (
+                      <p className="text-xs font-semibold text-rose-600">
+                        Jam pulang lembur maksimal {lemburMaksimal} WIB
+                      </p>
+                    )}
                   </Field>
                 )}
               </div>
@@ -1385,6 +1443,7 @@ export function KoreksiAbsensi() {
               <div className="flex flex-col gap-3 pt-2 sm:flex-row sm:justify-end">
                 <button
                   type="button"
+                  onClick={() => resetForm()}
                   className="rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-bold text-slate-600 hover:bg-slate-50"
                 >
                   Batal

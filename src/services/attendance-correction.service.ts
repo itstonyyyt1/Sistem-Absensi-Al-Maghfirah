@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { getDb } from '@/lib/db';
 import { z } from 'zod';
 import {
@@ -14,7 +15,7 @@ import { getEmployeeById } from '@/services/employee.service';
 import { getWorkScheduleByEmployeeId } from '@/services/schedule.service';
 import { getRoutineHolidayDays, DAY_NAMES_ID } from '@/services/routine-holiday.service';
 import { isHoliday } from '@/services/holiday.service';
-import { getJakartaDayStart, getDayIndexInJakarta } from '@/lib/utils';
+import { getJakartaDayStart, getJakartaDayBounds, getDayIndexInJakarta } from '@/lib/utils';
 
 // Jakarta (WIB) is UTC+7
 const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
@@ -60,15 +61,25 @@ async function getAvailableDatesForEmployee(employeeId: string): Promise<string[
  *
  * Jalur koreksi admin boleh memilih tanggal yang belum punya data absen;
  * barisnya baru dibuat di sini. Dilarang untuk hari libur rutin (tidak ada
- * kehadiran yang bisa dikoreksi pada hari libur). Aman dari race karena
- * constraint unik @@unique([employeeId, tanggal]) — bila create bentrok
- * (P2000), ulangi lookup.
+ * kehadiran yang bisa dikoreksi pada hari libur).
+ *
+ * `tx` adalah client transaksi (PrismaClient / TxClient) yang harus diterima
+ * helper agar seluruh operasi berada dalam satu transaksi atomik. Default
+ * `getDb()` menjaga pemanggil legacy (uji P1 langsung) tetap 2-argumen.
+ *
+ * Race constraint unik (P2002) TIDAK ditangani di sini dengan lookup ulang
+ * in-place; bentrok membuat transaksi berjalan abort sehingga pemanggil
+ * (`createAdminAttendanceCorrection`) mengulang seluruh transaksi satu kali
+ * (lihat runUniqueConflictRetry).
  */
 export async function ensureAttendanceForCorrection(
   employeeId: string,
-  date: Date
+  date: Date,
+  tx: Prisma.TransactionClient = getDb()
 ): Promise<{ id: string; tanggal: Date }> {
-  const found = await getAttendanceByEmployeeAndDate(employeeId, date);
+  // Lookup dalam transaksi agar melihat baris yang baru saja dibuat oleh
+  // transaksi yang sama (isolasi Read Committed).
+  const found = await findAttendanceInTx(tx, employeeId, date);
   if (found) return found;
 
   // Hari libur rutin? Tolak dengan error ramah + daftar tanggal tersedia.
@@ -100,26 +111,87 @@ export async function ensureAttendanceForCorrection(
     );
   }
 
-  const db = getDb();
   const tanggal = getJakartaDayStart(date);
-  try {
-    const created = await db.attendances.create({
-      data: {
-        employeeId,
-        tanggal,
-        // Baris yang dibuat dari koreksi dimulai sebagai hadir tanpa jam;
-        // jam & status koreksi ditimpa oleh applyCorrectionTimesToAttendance.
-        status: 'hadir',
-        dikoreksi: true,
+  // create dapat melempar P2002 (bentrok constraint unik @@unique([employeeId,
+  // tanggal])) saat race create ganda. P2002 sengaja DILEMPAR (bukan di-catch
+  // dan lookup ulang): itu membatalkan transaksi berjalan, dan pemanggil
+  // (createAdminAttendanceCorrection) akan mengulang seluruh transaksi
+  // melalui runUniqueConflictRetry — lookup ulang terjadi di transaksi
+  // BARU, bukan di dalam transaksi yang sama.
+  const created = await tx.attendances.create({
+    data: {
+      employeeId,
+      tanggal,
+      // Baris yang dibuat dari koreksi dimulai sebagai hadir tanpa jam;
+      // jam & status koreksi ditimpa oleh applyCorrectionTimesToAttendance.
+      status: 'hadir',
+      dikoreksi: true,
+    },
+  });
+  return { id: created.id, tanggal: created.tanggal };
+}
+
+/**
+ * Lookup baris attendance untuk karyawan + tanggal dalam sebuah transaksi.
+ * Sama bentuknya dengan getAttendanceByEmployeeAndDate (rentang hari Jakarta
+ * dari `date`), tetapi memakai client transaksi `tx` agar baca ikut dalam
+ * transaksi atomik dan melihat hasil tulis transaksi yang sama.
+ */
+async function findAttendanceInTx(
+  tx: Prisma.TransactionClient,
+  employeeId: string,
+  date: Date
+) {
+  const { dayStart, dayEndExclusive } = getJakartaDayBounds(date);
+  return await tx.attendances.findFirst({
+    where: {
+      employeeId,
+      deletedAt: null,
+      tanggal: { gte: dayStart, lt: dayEndExclusive },
+    },
+    include: {
+      employees: {
+        select: {
+          id: true,
+          name: true,
+          nip: true,
+          jabatan: { select: { kode: true, nama: true } },
+        },
       },
-    });
-    return { id: created.id, tanggal: created.tanggal };
+      gps_locations: {
+        select: {
+          id: true,
+          nama: true,
+        },
+      },
+    },
+  });
+}
+
+/**
+ * Jalankan sebuah transaksi atomik (`body(tx)`) dengan satu retry penuh bila
+ * terbentur race constraint unik Prisma P2002.
+ *
+ * - Attempt 1: buka transaksi baru lewat db.$transaction dan jalankan body.
+ * - Bila body reject dengan P2002 (bentrok @@unique saat dua koreksi/worker
+ *   menulis baris yang sama), ULANGI SELURUH TRANSAKSI SATU KALI lagi —
+ *   attempt kedua membuka transaksi segar yang melakukan lookup ulang dari
+ *   awal, sehingga baris yang dibuat pemenang race ditemukan & dipakai
+ *   (tidak di-create ulang).
+ * - Error apa pun selain P2002 (termasuk guard updateMany count=0) dilempar
+ *   apa adanya tanpa retry.
+ */
+async function runUniqueConflictRetry<T>(
+  body: (tx: Prisma.TransactionClient) => Promise<T>
+): Promise<T> {
+  const db = getDb();
+  try {
+    return await db.$transaction(async (tx) => body(tx));
   } catch (error: any) {
-    // Bentrok constraint unik (race create ganda) → baris sudah ada,
-    // cukup ulangi lookup.
-    if (error?.code === 'P2000' || /Unique constraint/i.test(error?.message || '')) {
-      const existing = await getAttendanceByEmployeeAndDate(employeeId, date);
-      if (existing) return existing;
+    // P2002 = unique constraint violation (Postgres/Prisma). Ulangi seluruh
+    // transaksi satu kali; attempt kedua membuka transaksi baru.
+    if (String(error?.code ?? '') === 'P2002') {
+      return await db.$transaction(async (tx) => body(tx));
     }
     throw error;
   }
@@ -150,6 +222,247 @@ function computeStatusForCheckInWib(
 function wibCalendarDate(date: Date): string {
   const d = new Date(date.getTime() + WIB_OFFSET_MS);
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+}
+
+/**
+ * Menit dalam hari (WIB) dari instans UTC yang tersimpan di `attendances`
+ * (wall clock WIB-nya adalah jam hari itu).
+ */
+function wibMinutesOfDay(instant: Date | null | undefined): number | null {
+  if (!instant) return null;
+  return ((instant.getTime() + WIB_OFFSET_MS) / 60000) % 1440;
+}
+
+/**
+ * Menit dalam hari dari nilai "jam" pseudo-epoch 1970 UTC yang tersimpan
+ * di baris koreksi (field jam*Baru).
+ */
+function rawWallClockMinutesOfDay(raw: Date | null | undefined): number | null {
+  if (!raw) return null;
+  return raw.getUTCHours() * 60 + raw.getUTCMinutes();
+}
+
+/**
+ * Tolak tanggal koreksi di masa depan (zona Asia/Jakarta); hari ini boleh.
+ */
+function assertDateNotInFuture(date: Date): void {
+  const wibNow = new Date(Date.now() + WIB_OFFSET_MS);
+  const wibDate = new Date(date.getTime() + WIB_OFFSET_MS);
+  const dayMs = (d: Date) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  if (dayMs(wibDate) > dayMs(wibNow)) {
+    throw new AttendanceCorrectionError('Tanggal tidak boleh berada di masa depan.', 400);
+  }
+}
+
+/** Batas pulang lembur: 20:00 WIB (inklusif). */
+const LEMBUR_PULANG_MAX_MINUTES = 20 * 60;
+
+/**
+ * Validasi waktu AKHIR koreksi (nilai koreksi digabung data absensi yang
+ * ada). Dipanggil SEBELUM menulis apa pun (pembuatan baris P1 / transisi
+ * status), sehingga penolakan tidak meninggalkan baris absen baru:
+ *
+ * - `koreksi_pulang` / `koreksi_pulang_lembur` ditolak bila jam masuk
+ *   belum ada (baik dari koreksi ini maupun data absensi):
+ *   "Jam masuk belum ada. Gunakan Koreksi Absen Keduanya."
+ * - jam pulang harus setelah jam masuk;
+ * - jam pulang lembur harus setelah jam pulang;
+ * - jam pulang lembur maksimal 20:00 WIB.
+ *
+ * Khusus `koreksi_pulang_lembur`: jamPulangBaru tidak wajib; bila tidak diisi
+ * dipakai jamPulang yang sudah ada di absensi. Bila keduanya tidak ada,
+ * ditolak: "Jam pulang baru wajib diisi karena absensi belum memiliki jam pulang."
+ */
+function assertCorrectionTimesValid(
+  jenisKoreksi: string,
+  finalMasukMin: number | null,
+  finalPulangMin: number | null,
+  finalLemburMin: number | null
+): void {
+  if (jenisKoreksi === 'koreksi_pulang' || jenisKoreksi === 'koreksi_pulang_lembur') {
+    if (finalMasukMin === null) {
+      throw new AttendanceCorrectionError(
+        'Jam masuk belum ada. Gunakan Koreksi Absen Keduanya.',
+        400
+      );
+    }
+  }
+  if (
+    jenisKoreksi === 'koreksi_pulang' ||
+    jenisKoreksi === 'koreksi_keduanya' ||
+    jenisKoreksi === 'koreksi_pulang_lembur'
+  ) {
+    if (finalPulangMin !== null && finalMasukMin !== null && finalPulangMin <= finalMasukMin) {
+      throw new AttendanceCorrectionError('Jam pulang harus setelah jam masuk.', 400);
+    }
+  }
+  if (jenisKoreksi === 'koreksi_pulang_lembur') {
+    if (finalPulangMin === null) {
+      throw new AttendanceCorrectionError(
+        'Jam pulang baru wajib diisi karena absensi belum memiliki jam pulang.',
+        400
+      );
+    }
+    if (finalLemburMin !== null) {
+      if (finalLemburMin <= finalPulangMin) {
+        throw new AttendanceCorrectionError('Jam pulang lembur harus setelah jam pulang.', 400);
+      }
+      if (finalLemburMin > LEMBUR_PULANG_MAX_MINUTES) {
+        throw new AttendanceCorrectionError('Jam pulang lembur maksimal 20:00 WIB.', 400);
+      }
+    }
+  }
+}
+
+/** Jenis koreksi yang menulis field jamMasuk (koreksi masuk/keduanya). */
+function jenisMenulisMasuk(jenis: string): boolean {
+  return jenis === 'koreksi_masuk' || jenis === 'koreksi_keduanya';
+}
+
+/**
+ * Jenis koreksi yang MENULIS field jamPulang reguler ke absensi. Untuk
+ * `koreksi_pulang_lembur` jamPulangBaru opsional: baris koreksi hanya
+ * menulis jamPulang bila nilainya diisi, dan absensi yang sudah punya
+ * jamPulang tidak ditimpa.
+ */
+function jenisMenulisPulang(jenis: string): boolean {
+  return (
+    jenis === 'koreksi_pulang' ||
+    jenis === 'koreksi_keduanya' ||
+    jenis === 'koreksi_pulang_lembur'
+  );
+}
+/**
+ * Gabungkan nilai koreksi dengan data absensi yang ada menjadi waktu
+ * AKHIR (menit dalam hari), lalu jalankan `assertCorrectionTimesValid`.
+ *
+ * Field yang ditulis koreksi (lihat `jenisMenulisMasuk`/`jenisMenulisPulang`)
+ * memakai nilai koreksi; sisanya memakai nilai absensi. Bila baris absensi
+ * tidak ada (P1 akan membuatnya tanpa jam), nilai absensi dianggap null —
+ * sehingga `koreksi_pulang`/`koreksi_pulang_lembur` tanpa jam masuk yang
+ * sudah ada akan ditolak SEBELUM baris dibuat.
+ *
+ * Khusus `koreksi_pulang_lembur`, jamPulangBaru opsional: bila tidak diisi,
+ * jamPulang yang sudah ada di absensi dipakai (dan tidak akan ditimpa);
+ * bila keduanya tidak ada, validasi menolak (jamPulangBaru wajib).
+ *
+ * `correctionTimes` berisi nilai string "HH:MM" (input form).
+ */
+export function assertCorrectionTimesForInput(
+  jenisKoreksi: string,
+  input: {
+    jamMasukBaru?: string | null;
+    jamPulangBaru?: string | null;
+    jamPulangLemburBaru?: string | null;
+  },
+  attendance: {
+    jamMasuk?: Date | null;
+    jamPulang?: Date | null;
+    jamPulangLembur?: Date | null;
+  } | null
+): void {
+  const hmmm = (v: string | null | undefined): number | null => {
+    if (!v) return null;
+    const [h, m] = v.split(':').map(Number);
+    return (h || 0) * 60 + (m || 0);
+  };
+
+  const finalMasukMin =
+    jenisMenulisMasuk(jenisKoreksi) ?
+      hmmm(input.jamMasukBaru)
+      : wibMinutesOfDay(attendance?.jamMasuk);
+  // koreksi_pulang_lembur: jamPulangBaru opsional — jatuh ke jamPulang
+  // absensi yang sudah ada bila tidak diisi (juga ditolak bila keduanya
+  // kosong, lihat assertCorrectionTimesValid).
+  const finalPulangMin =
+    jenisKoreksi === 'koreksi_pulang_lembur' ?
+      hmmm(input.jamPulangBaru) ?? wibMinutesOfDay(attendance?.jamPulang)
+      : jenisMenulisPulang(jenisKoreksi) ?
+        hmmm(input.jamPulangBaru)
+        : wibMinutesOfDay(attendance?.jamPulang);
+  const finalLemburMin =
+    jenisKoreksi === 'koreksi_pulang_lembur' ?
+      hmmm(input.jamPulangLemburBaru)
+      : wibMinutesOfDay(attendance?.jamPulangLembur);
+
+  assertCorrectionTimesValid(jenisKoreksi, finalMasukMin, finalPulangMin, finalLemburMin);
+}
+
+/**
+ * Versi untuk baris koreksi tersimpan (field jam*Baru sebagai pseudo-epoch
+ * UTC) yang akan diterapkan saat persetujuan: nilai koreksi diprioritaskan
+ * sesuai jenis koreksi, sisanya diambil dari data absensi.
+ */
+export function assertStoredCorrectionTimesValid(
+  correction: {
+    jenisKoreksi: string;
+    jamMasukBaru: Date | null;
+    jamPulangBaru: Date | null;
+    jamPulangLemburBaru: Date | null;
+  },
+  attendance: {
+    jamMasuk?: Date | null;
+    jamPulang?: Date | null;
+    jamPulangLembur?: Date | null;
+  } | null
+): void {
+  const jenisKoreksi = correction.jenisKoreksi;
+  const finalMasukMin =
+    jenisMenulisMasuk(jenisKoreksi) ?
+      rawWallClockMinutesOfDay(correction.jamMasukBaru)
+      : wibMinutesOfDay(attendance?.jamMasuk);
+  // koreksi_pulang_lembur: jamPulangBaru opsional — bila baris koreksi tidak
+  // menyimpannya, dipakai jamPulang absensi yang sudah ada.
+  const finalPulangMin =
+    jenisKoreksi === 'koreksi_pulang_lembur' ?
+      rawWallClockMinutesOfDay(correction.jamPulangBaru) ?? wibMinutesOfDay(attendance?.jamPulang)
+      : jenisMenulisPulang(jenisKoreksi) ?
+        rawWallClockMinutesOfDay(correction.jamPulangBaru)
+        : wibMinutesOfDay(attendance?.jamPulang);
+  const finalLemburMin =
+    jenisKoreksi === 'koreksi_pulang_lembur' ?
+      rawWallClockMinutesOfDay(correction.jamPulangLemburBaru)
+      : wibMinutesOfDay(attendance?.jamPulangLembur);
+
+  assertCorrectionTimesValid(jenisKoreksi, finalMasukMin, finalPulangMin, finalLemburMin);
+}
+
+/**
+ * Normalisasi field jam*Baru yang tersimpan: hanya field yang sesuai jenis
+ * koreksi yang diisi; yang lain dipaksa null.
+ */
+function storeTimesForJenis(
+  jenisKoreksi: string,
+  times: {
+    jamMasukBaru?: string | null;
+    jamPulangBaru?: string | null;
+    jamMasukLemburBaru?: string | null;
+    jamPulangLemburBaru?: string | null;
+  }
+): {
+  jamMasukBaru: Date | null;
+  jamPulangBaru: Date | null;
+  jamMasukLemburBaru: Date | null;
+  jamPulangLemburBaru: Date | null;
+} {
+  const toStored = (v: string | null | undefined): Date | null =>
+    v ? new Date(`1970-01-01T${v}:00.000Z`) : null;
+  const keep = (v: string | null | undefined, written: boolean): Date | null =>
+    written ? toStored(v) : null;
+
+  // koreksi_pulang_lembur: jamPulangBaru opsional (hanya disimpan bila
+  // diisi; absensi yang sudah punya jamPulang tidak ditimpa).
+  const pulangLemburJenis = jenisKoreksi === 'koreksi_pulang_lembur';
+  return {
+    jamMasukBaru: keep(times.jamMasukBaru, jenisMenulisMasuk(jenisKoreksi)),
+    jamPulangBaru: pulangLemburJenis
+      ? toStored(times.jamPulangBaru)
+      : keep(times.jamPulangBaru, jenisMenulisPulang(jenisKoreksi)),
+    // jamMasukLemburBaru tidak ditulis oleh keempat jenis koreksi saat ini
+    // (D-4: koreksi lembur hanya memakai jamPulangLembur).
+    jamMasukLemburBaru: null,
+    jamPulangLemburBaru: pulangLemburJenis ? toStored(times.jamPulangLemburBaru) : null,
+  };
 }
 
 /**
@@ -202,15 +515,15 @@ async function buildAttendanceUpdateForCorrection(
   }
   // koreksi_pulang_lembur juga menulis jamPulang reguler (jamPulangBaru
   // diwajibkan oleh validasi) sebelum jamPulangLembur.
-  if (
-    correction.jenisKoreksi === 'koreksi_pulang' ||
-    correction.jenisKoreksi === 'koreksi_keduanya' ||
-    isPulangLembur
-  ) {
+  if (correction.jenisKoreksi === 'koreksi_pulang' || correction.jenisKoreksi === 'koreksi_keduanya') {
     update.jamPulang = toWib(correction.jamPulangBaru);
   }
+  // koreksi_pulang_lembur: jamPulangBaru opsional — hanya menulis jamPulang
+  // reguler bila koreksi mengisinya; nilai jamPulang yang sudah ada di
+  // absensi dipertahankan (jangan ditimpa).
   if (isPulangLembur) {
-    const pulangLembur = toWib(correction.jamPulangLemburBaru ?? correction.jamPulangBaru);
+    if (correction.jamPulangBaru) update.jamPulang = toWib(correction.jamPulangBaru);
+    const pulangLembur = toWib(correction.jamPulangLemburBaru);
     if (pulangLembur) update.jamPulangLembur = pulangLembur;
   }
 
@@ -247,22 +560,28 @@ async function buildAttendanceUpdateForCorrection(
  * Apply the corrected times of a correction to the underlying attendance
  * record so that Laporan & Rekap (admin) dan Riwayat Kehadiran (karyawan)
  * menampilkan data yang sudah dikoreksi.
+ *
+ * `tx` (opsional) adalah client transaksi; default `getDb()`. Saat dipanggil
+ * dari dalam transaksi atomik koreksi admin, seluruh baca/tulis di sini ikut
+ * berada dalam transaksi yang sama.
  */
-async function applyCorrectionTimesToAttendance(correctionId: string) {
-  const db = getDb();
-  const correction = await db.attendance_corrections.findUnique({
+async function applyCorrectionTimesToAttendance(
+  correctionId: string,
+  tx: Prisma.TransactionClient = getDb()
+) {
+  const correction = await tx.attendance_corrections.findUnique({
     where: { id: correctionId },
   });
   if (!correction || !correction.attendanceId) return;
 
-  const attendance = await db.attendances.findUnique({
+  const attendance = await tx.attendances.findUnique({
     where: { id: correction.attendanceId },
   });
   if (!attendance) return;
 
   const update = await buildAttendanceUpdateForCorrection(attendance, correction);
 
-  await db.attendances.update({
+  await tx.attendances.update({
     where: { id: attendance.id },
     data: update,
   });
@@ -406,6 +725,11 @@ export async function createAttendanceCorrection(
     throw new Error('Data kehadiran tidak ditemukan');
   }
 
+  // Validasi waktu akhir (nilainya digabung data absensi) — ditolak tanpa
+  // menulis apa-apa.
+  assertDateNotInFuture(input.tanggal);
+  assertCorrectionTimesForInput(input.jenisKoreksi, input, attendance);
+
   const db = getDb();
   // Create attendance correction
   const correction = await db.attendance_corrections.create({
@@ -415,8 +739,7 @@ export async function createAttendanceCorrection(
       employeeId: input.employeeId,
       jenisKoreksi: input.jenisKoreksi,
       deskripsi: input.deskripsi,
-      jamMasukBaru: input.jamMasukBaru ? new Date(`1970-01-01T${input.jamMasukBaru}:00.000Z`) : null,
-      jamPulangBaru: input.jamPulangBaru ? new Date(`1970-01-01T${input.jamPulangBaru}:00.000Z`) : null,
+      ...storeTimesForJenis(input.jenisKoreksi, input),
       status: 'pending' as AttendanceCorrectionStatus,
     },
     include: {
@@ -475,86 +798,110 @@ export async function createAdminAttendanceCorrection(
     throw new Error('Karyawan tidak ditemukan');
   }
 
+  // Verifikasi tanggal & nilai akhir SEBELUM menulis apa pun, sehingga
+  // penolakan (termasuk "jam masuk belum ada") tidak meninggalkan baris
+  // absen baru. Bila baris belum ada, nilai absensi dianggap null.
+  assertDateNotInFuture(validatedInput.tanggal);
+  const existingAttendance = await getAttendanceByEmployeeAndDate(
+    validatedInput.employeeId,
+    validatedInput.tanggal
+  );
+  assertCorrectionTimesForInput(
+    validatedInput.jenisKoreksi,
+    validatedInput,
+    existingAttendance ?? null
+  );
+
   // Look up attendance by employee and date; bila tanggal belum punya baris
   // data, baris dibuat di sini (P1). Hari libur rutin ditolak dengan error
   // ramah + daftar tanggal tersedia.
-  const attendance = await ensureAttendanceForCorrection(validatedInput.employeeId, validatedInput.tanggal);
+  //
+  // Seluruh operasi TULIS (ensure P1 → create koreksi → apply ke absen →
+  // tandai approved) berjalan dalam SATU transaksi atomik agar tidak ada
+  // setengah-kerja bila salah satu gagal. Pada race constraint unik
+  // (P2002) seluruh transaksi diulang SATU KALI (bukan lookup ulang di
+  // transaksi yang sama).
+  const correction = await runUniqueConflictRetry(async (tx: Prisma.TransactionClient) => {
+    const attendance = await ensureAttendanceForCorrection(
+      validatedInput.employeeId,
+      validatedInput.tanggal,
+      tx
+    );
 
-  const db = getDb();
-  // Create attendance correction
-  const correction = await db.attendance_corrections.create({
-    data: {
-      employeeId: validatedInput.employeeId,
-      adminId: input.adminId,
-      attendanceId: attendance.id,
-      tanggal: validatedInput.tanggal,
-      jenisKoreksi: validatedInput.jenisKoreksi,
-      deskripsi: validatedInput.deskripsi,
-      jamMasukBaru: validatedInput.jamMasukBaru ? new Date(`1970-01-01T${validatedInput.jamMasukBaru}:00.000Z`) : null,
-      jamPulangBaru: validatedInput.jamPulangBaru ? new Date(`1970-01-01T${validatedInput.jamPulangBaru}:00.000Z`) : null,
-      jamMasukLemburBaru: validatedInput.jamMasukLemburBaru ? new Date(`1970-01-01T${validatedInput.jamMasukLemburBaru}:00.000Z`) : null,
-      jamPulangLemburBaru: validatedInput.jamPulangLemburBaru ? new Date(`1970-01-01T${validatedInput.jamPulangLemburBaru}:00.000Z`) : null,
-      status: 'pending' as AttendanceCorrectionStatus,
-    },
-    include: {
-      attendances: {
-        select: {
-          id: true,
-          employeeId: true,
-          tanggal: true,
-          jamMasuk: true,
-          jamPulang: true,
-          jamMasukLembur: true,
-          jamPulangLembur: true,
-          status: true,
-          dikoreksi: true,
-        },
+    // Create attendance correction
+    const created = await tx.attendance_corrections.create({
+      data: {
+        employeeId: validatedInput.employeeId,
+        adminId: input.adminId,
+        attendanceId: attendance.id,
+        tanggal: validatedInput.tanggal,
+        jenisKoreksi: validatedInput.jenisKoreksi,
+        deskripsi: validatedInput.deskripsi,
+        ...storeTimesForJenis(validatedInput.jenisKoreksi, validatedInput),
+        status: 'pending' as AttendanceCorrectionStatus,
       },
-      employee: {
-        select: {
-          id: true,
-          name: true,
-          nip: true,
-          jabatan: {
-            select: {
-              kode: true,
-              nama: true,
+      include: {
+        attendances: {
+          select: {
+            id: true,
+            employeeId: true,
+            tanggal: true,
+            jamMasuk: true,
+            jamPulang: true,
+            jamMasukLembur: true,
+            jamPulangLembur: true,
+            status: true,
+            dikoreksi: true,
+          },
+        },
+        employee: {
+          select: {
+            id: true,
+            name: true,
+            nip: true,
+            jabatan: {
+              select: {
+                kode: true,
+                nama: true,
+              },
             },
           },
         },
-      },
-      adminPerson: {
-        select: {
-          id: true,
-          name: true,
-          nip: true,
+        adminPerson: {
+          select: {
+            id: true,
+            name: true,
+            nip: true,
+          },
         },
       },
-    },
+    });
+
+    // Apply the correction to the attendance record immediately so that
+    // Laporan & Rekap (admin) dan Riwayat Kehadiran (karyawan) menampilkan
+    // data yang sudah dikoreksi.
+    await applyCorrectionTimesToAttendance(created.id, tx);
+
+    // Koreksi langsung diterapkan oleh admin, tandai statusnya approved
+    const updatedCorrection = await tx.attendance_corrections.update({
+      where: { id: created.id },
+      data: {
+        status: 'approved' as AttendanceCorrectionStatus,
+        approvedAt: new Date(),
+        approvedById: input.adminId,
+      },
+    });
+
+    return {
+      ...created,
+      ...updatedCorrection,
+      employee: created.employee
+        ? { ...created.employee, jabatan: created.employee.jabatan?.nama ?? null }
+        : null,
+    };
   });
 
-  // Apply the correction to the attendance record immediately so that
-  // Laporan & Rekap (admin) dan Riwayat Kehadiran (karyawan) menampilkan
-  // data yang sudah dikoreksi.
-  await applyCorrectionTimesToAttendance(correction.id);
-
-  // Koreksi langsung diterapkan oleh admin, tandai statusnya approved
-  const updatedCorrection = await db.attendance_corrections.update({
-    where: { id: correction.id },
-    data: {
-      status: 'approved' as AttendanceCorrectionStatus,
-      approvedAt: new Date(),
-      approvedById: input.adminId,
-    },
-  });
-
-  return {
-    ...correction,
-    ...updatedCorrection,
-    employee: correction.employee
-      ? { ...correction.employee, jabatan: correction.employee.jabatan?.nama ?? null }
-      : null,
-  };
+  return correction;
 }
 
 /**
@@ -633,84 +980,103 @@ export async function updateAttendanceCorrectionStatus(
     throw new Error('Admin tidak ditemukan');
   }
 
-  // Guard atomik: transisi pending → approved/rejected hanya boleh dilakukan
-  // sekali (anti double-apply / race). updateMany dengan kondisi status
-  // 'pending' memastikan hanya satu pemroses yang menang.
-  const pendingTransition = await db.attendance_corrections.updateMany({
-    where: { id, status: 'pending' },
-    data: { status: input.status },
-  });
-  if (pendingTransition.count !== 1) {
-    throw new Error('Permintaan koreksi sudah tidak dalam status pending');
-  }
-
-  // If approved, apply the corrected times to the attendance record so
-  // Laporan & Rekap dan Riwayat Kehadiran menampilkan data yang dikoreksi.
-  if (input.status === 'approved' && correction.attendanceId) {
-    const attendance = correction.attendances;
-    if (attendance) {
-      const attendanceUpdateData = await buildAttendanceUpdateForCorrection(
-        {
-          tanggal: attendance.tanggal,
-          jamMasukLembur: attendance.jamMasukLembur,
-          jamPulangLembur: attendance.jamPulangLembur,
-          keterangan: attendance.keterangan ?? null,
-        },
-        correction
-      );
-      await db.attendances.update({
-        where: { id: correction.attendanceId },
-        data: attendanceUpdateData,
-      });
-    }
-  }
-
-  // Update attendance correction with status and admin notes.
-  // approvedById/approvedAt hanya terisi saat approved; rejection
-  // menyimpan alasanPenolakan.
-  const updatedCorrection = await db.attendance_corrections.update({
-    where: { id },
-    data: {
-      catatanAdmin: input.catatanAdmin || null,
-      alasanPenolakan: input.status === 'rejected' ? input.alasanPenolakan || null : null,
-      approvedAt: input.status === 'approved' ? new Date() : null,
-      approvedById: input.status === 'approved' ? adminId : null,
-    },
-    include: {
-      attendances: {
-        select: {
-          id: true,
-          employeeId: true,
-          tanggal: true,
-          jamMasuk: true,
-          jamPulang: true,
-          jamMasukLembur: true,
-          jamPulangLembur: true,
-          status: true,
-          dikoreksi: true,
-        },
+  // Validasi nilai akhir koreksi SEBELUM transisi status: bila aturan
+  // (jam masuk ada, jam pulang > jam masuk, lembur > pulang, lembur maks
+  // 20:00) dilanggar, koreksi ditolak tanpa mengubah status baris (tetap
+  // 'pending') dan tanpa menyentuh data absensi.
+  if (input.status === 'approved') {
+    assertStoredCorrectionTimesValid(
+      {
+        jenisKoreksi: correction.jenisKoreksi,
+        jamMasukBaru: correction.jamMasukBaru,
+        jamPulangBaru: correction.jamPulangBaru,
+        jamPulangLemburBaru: correction.jamPulangLemburBaru,
       },
-      employee: {
-        select: {
-          id: true,
-          name: true,
-          nip: true,
-          jabatan: {
-            select: {
-              kode: true,
-              nama: true,
+      correction.attendances ?? null
+    );
+  }
+
+  // Guard atomik: transisi pending → approved/rejected hanya boleh dilakukan
+  // sekali (anti double-apply / race) DAN seluruh write (transisi guard,
+  // apply ke absen, update akhir koreksi) berada dalam SATU transaksi
+  // atomik. Guard updateMany status 'pending' tetap ada, di dalam transaksi.
+  const updatedCorrection = await db.$transaction(async (tx: Prisma.TransactionClient) => {
+    const pendingTransition = await tx.attendance_corrections.updateMany({
+      where: { id, status: 'pending' },
+      data: { status: input.status },
+    });
+    if (pendingTransition.count !== 1) {
+      throw new Error('Permintaan koreksi sudah tidak dalam status pending');
+    }
+
+    // If approved, apply the corrected times to the attendance record so
+    // Laporan & Rekap dan Riwayat Kehadiran menampilkan data yang dikoreksi.
+    if (input.status === 'approved' && correction.attendanceId) {
+      const attendance = correction.attendances;
+      if (attendance) {
+        const attendanceUpdateData = await buildAttendanceUpdateForCorrection(
+          {
+            tanggal: attendance.tanggal,
+            jamMasukLembur: attendance.jamMasukLembur,
+            jamPulangLembur: attendance.jamPulangLembur,
+            keterangan: attendance.keterangan ?? null,
+          },
+          correction
+        );
+        await tx.attendances.update({
+          where: { id: correction.attendanceId },
+          data: attendanceUpdateData,
+        });
+      }
+    }
+
+    // Update attendance correction with status and admin notes.
+    // approvedById/approvedAt hanya terisi saat approved; rejection
+    // menyimpan alasanPenolakan.
+    return tx.attendance_corrections.update({
+      where: { id },
+      data: {
+        catatanAdmin: input.catatanAdmin || null,
+        alasanPenolakan: input.status === 'rejected' ? input.alasanPenolakan || null : null,
+        approvedAt: input.status === 'approved' ? new Date() : null,
+        approvedById: input.status === 'approved' ? adminId : null,
+      },
+      include: {
+        attendances: {
+          select: {
+            id: true,
+            employeeId: true,
+            tanggal: true,
+            jamMasuk: true,
+            jamPulang: true,
+            jamMasukLembur: true,
+            jamPulangLembur: true,
+            status: true,
+            dikoreksi: true,
+          },
+        },
+        employee: {
+          select: {
+            id: true,
+            name: true,
+            nip: true,
+            jabatan: {
+              select: {
+                kode: true,
+                nama: true,
+              },
             },
           },
         },
-      },
-      adminPerson: {
-        select: {
-          id: true,
-          name: true,
-          nip: true,
+        adminPerson: {
+          select: {
+            id: true,
+            name: true,
+            nip: true,
+          },
         },
       },
-    },
+    });
   });
 
   // Note: Data karyawan and jabatan are now included in attendance correction response

@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { updateAttendanceCorrectionStatus } from '@/services/attendance-correction.service';
+import {
+  updateAttendanceCorrectionStatus,
+  AttendanceCorrectionError,
+} from '@/services/attendance-correction.service';
 import { updateAttendanceCorrectionSchema } from '@/validations/attendance.validation';
 import { authenticate, renderAuthError } from '@/lib/auth-middleware';
 
@@ -26,6 +29,15 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
       data: result,
     });
   } catch (error) {
+    // Error service koreksi (validasi waktu/tanggal) → teruskan status code
+    // aslinya (400/409) + pesan, sama seperti route utama.
+    if (error instanceof AttendanceCorrectionError) {
+      const payload: Record<string, unknown> = { error: error.message };
+      if (error.availableDates.length > 0) {
+        payload.availableDates = error.availableDates;
+      }
+      return NextResponse.json(payload, { status: error.statusCode });
+    }
     console.error('Error updating attendance correction:', error);
     if (error instanceof Error && error.message.includes('validation')) {
       return NextResponse.json({ error: error.message }, { status: 400 });
