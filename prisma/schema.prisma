@@ -25,6 +25,11 @@ model attendance_corrections {
   alasanPenolakan     String?
   approvedAt          DateTime?
   approvedById        String?
+  dataSebelum         Json?
+  dataSesudah         Json?
+  dibatalkanPada      DateTime?
+  dibatalkanOlehId    String?
+  alasanPembatalan    String?
   createdAt           DateTime     @default(now())
   updatedAt           DateTime     @updatedAt
   adminPerson         employees?   @relation("admin_corrections", fields: [adminId], references: [id])

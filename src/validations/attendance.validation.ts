@@ -175,6 +175,13 @@ export const updateAttendanceCorrectionSchema = z.object({
   { message: 'Alasan penolakan harus diisi bila status ditolak' }
 );
 
+// Schema untuk pembatalan koreksi (admin only)
+export const cancelAttendanceCorrectionSchema = z.object({
+  alasanPembatalan: z.string()
+    .min(1, 'Alasan pembatalan wajib diisi')
+    .max(500, 'Alasan pembatalan maksimal 500 karakter'),
+});
+
 // Schema untuk pencarian/filter attendance correction
 export const attendanceCorrectionSearchParamsSchema = z.object({
   status: z.enum(ATTENDANCE_CORRECTION_STATUS_OPTIONS).optional(),
@@ -187,6 +194,7 @@ export const attendanceCorrectionSearchParamsSchema = z.object({
 // Types
 export type CreateAttendanceCorrectionInput = z.infer<typeof createAttendanceCorrectionSchema>;
 export type UpdateAttendanceCorrectionInput = z.infer<typeof updateAttendanceCorrectionSchema>;
+export type CancelAttendanceCorrectionInput = z.infer<typeof cancelAttendanceCorrectionSchema>;
 export type AttendanceCorrectionSearchParams = z.infer<typeof attendanceCorrectionSearchParamsSchema>;
 export type JenisKoreksi = typeof ATTENDANCE_JENIS_KOREKSI_OPTIONS[number];
 export type AttendanceCorrectionStatus = typeof ATTENDANCE_CORRECTION_STATUS_OPTIONS[number];
