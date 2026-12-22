@@ -32,6 +32,7 @@ const attendances = {
   create:      vi.fn(),
   findMany:    vi.fn(),
   count:       vi.fn(),
+  delete:      vi.fn(),
 };
 const employeesMock = {
   findUnique: vi.fn(),
@@ -42,8 +43,17 @@ const work_schedules = {
 const attendance_corrections = {
   create:     vi.fn(),
   findUnique: vi.fn(),
+  findFirst:  vi.fn(),
   update:     vi.fn(),
   updateMany: vi.fn(),
+  findMany:   vi.fn(),
+  count:      vi.fn(),
+};
+const quiz_submissions = {
+  count: vi.fn(),
+};
+const admin_activity_logs = {
+  create: vi.fn(),
 };
 const holidaysMock = {
   findMany:   vi.fn(),
@@ -55,6 +65,8 @@ const dbMock: Record<string, any> = {
   employees: employeesMock,
   work_schedules,
   attendance_corrections,
+  quiz_submissions,
+  admin_activity_logs,
   holidays: holidaysMock,
   $transaction: vi.fn(),
 };
@@ -73,8 +85,12 @@ let createAdminAttendanceCorrection:
   typeof import('./attendance-correction.service').createAdminAttendanceCorrection;
 let updateAttendanceCorrectionStatus:
   typeof import('./attendance-correction.service').updateAttendanceCorrectionStatus;
+let cancelAttendanceCorrection:
+  typeof import('./attendance-correction.service').cancelAttendanceCorrection;
 let ensureAttendanceForCorrection:
   typeof import('./attendance-correction.service').ensureAttendanceForCorrection;
+let getAttendanceCorrections:
+  typeof import('./attendance-correction.service').getAttendanceCorrections;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Konstanta & fixture
@@ -141,10 +157,16 @@ function resetMocks() {
     Promise.resolve({ ...data }),
   );
   attendance_corrections.findUnique.mockResolvedValue(null);
+  attendance_corrections.findFirst.mockResolvedValue(null);
   attendance_corrections.updateMany.mockResolvedValue({ count: 1 });
   attendance_corrections.update.mockImplementation(({ data }: any) =>
     Promise.resolve({ id: CORRECTION_ID, ...data }),
   );
+  quiz_submissions.count.mockResolvedValue(0);
+  admin_activity_logs.create.mockImplementation(({ data }: any) =>
+    Promise.resolve({ id: 'log-1', ...data }),
+  );
+  attendances.delete.mockResolvedValue({});
 }
 
 /** Baris `attendances` baru yang dibuat P1 (status awal hadir, tanpa jam). */
@@ -185,7 +207,9 @@ beforeAll(async () => {
   const corr = await import('./attendance-correction.service');
   createAdminAttendanceCorrection = corr.createAdminAttendanceCorrection;
   updateAttendanceCorrectionStatus = corr.updateAttendanceCorrectionStatus;
+  cancelAttendanceCorrection = corr.cancelAttendanceCorrection;
   ensureAttendanceForCorrection = corr.ensureAttendanceForCorrection;
+  getAttendanceCorrections = corr.getAttendanceCorrections;
 });
 
 beforeEach(() => resetMocks());
@@ -210,7 +234,7 @@ describe('P1: ensureAttendanceForCorrection', () => {
     expect(createData.tanggal).toEqual(MONDAY_DEC_7_2026);
     expect(createData.status).toBe('hadir');
     expect(createData.dikoreksi).toBe(true);
-    expect(result).toEqual({ id: 'att-new', tanggal: MONDAY_DEC_7_2026 });
+    expect(result).toEqual({ id: 'att-new', tanggal: MONDAY_DEC_7_2026, dibuatBaru: true });
   });
 
   test('libur rutin → tolak 409 + daftar tanggal yang punya data', async () => {
@@ -271,7 +295,7 @@ describe('P1: ensureAttendanceForCorrection', () => {
     const result = await ensureAttendanceForCorrection(EMPLOYEE_ID, MONDAY_DEC_7_2026);
 
     expect(attendances.create).toHaveBeenCalledTimes(1);
-    expect(result).toEqual({ id: 'att-new', tanggal: MONDAY_DEC_7_2026 });
+    expect(result).toEqual({ id: 'att-new', tanggal: MONDAY_DEC_7_2026, dibuatBaru: true });
   });
 });
 
@@ -430,6 +454,34 @@ describe('createAdminAttendanceCorrection (tanggal tanpa data → P1)', () => {
     // tidak pernah dijalankan karena transaksi dibatalkan.
     expect(attendance_corrections.create).toHaveBeenCalledTimes(1);
     expect(attendance_corrections.update).not.toHaveBeenCalled();
+  });
+
+  test('snapshot pembatalan tersimpan: dataSebelum (marker barisDibuatOlehKoreksi: true) + dataSesudah', async () => {
+    freezeClockForDec();
+    seedFlow({
+      jenisKoreksi: 'koreksi_masuk',
+      jamMasukBaru: new Date('1970-01-01T08:15:00.000Z'),
+    });
+
+    await createAdminAttendanceCorrection(
+      makeInput({ jenisKoreksi: 'koreksi_masuk', jamMasukBaru: '08:15' }),
+    );
+
+    // Penulisan terakhir (update setelah apply) menyimpan snapshot:
+    // dataSebelum = nilai absen sebelum koreksi + marker bahwa barisnya
+    // dibuat oleh koreksi ini; dataSesudah = nilai setelah apply.
+    const updateData = attendance_corrections.update.mock.calls[0][0].data;
+    expect(updateData.dataSebelum).toMatchObject({
+      jamMasuk: null,
+      status: 'hadir',
+      dikoreksi: false,
+      barisDibuatOlehKoreksi: true,
+    });
+    expect(updateData.dataSesudah).toMatchObject({
+      jamMasuk: wibInstant(MONDAY_DEC_7_2026, '08:15').toISOString(),
+      status: 'hadir',
+      dikoreksi: true,
+    });
   });
 });
 
@@ -771,6 +823,23 @@ describe('S3: updateAttendanceCorrectionStatus', () => {
     expect(updateData.status).toBe('terlambat');
     expect(updateData.keterangan).toBe('Terlambat');
 
+    // Snapshot pembatalan tersimpan di baris koreksi (jalur approval):
+    // dataSebelum (nilai absen sebelum koreksi) + dataSesudah (setelah).
+    // Jalur approval tidak menambah marker barisDibuatOlehKoreksi.
+    const corrUpdateData =
+      attendance_corrections.update.mock.calls[0][0].data;
+    expect(corrUpdateData.dataSebelum).toMatchObject({
+      jamMasuk: null,
+      status: 'hadir',
+      dikoreksi: false,
+    });
+    expect(corrUpdateData.dataSesudah).toMatchObject({
+      jamMasuk: wibInstant(MONDAY_DEC_7_2026, '09:00').toISOString(),
+      status: 'terlambat',
+      keterangan: 'Terlambat',
+      dikoreksi: true,
+    });
+
     // Guard atomik: baris sudah tidak pending → updateMany count=0.
     attendance_corrections.updateMany.mockResolvedValue({ count: 0 });
     await expect(
@@ -948,6 +1017,270 @@ describe('S3: updateAttendanceCorrectionStatus', () => {
     expect(attendance_corrections.updateMany).toHaveBeenCalledTimes(1);
     expect(attendance_corrections.update).not.toHaveBeenCalled();
   });
+
+  test("status 'dibatalkan' tidak bisa dikirim lewat endpoint [id]/status → ditolak", async () => {
+    freezeClockForDec();
+    seedStatusFlow();
+
+    await expect(
+      updateAttendanceCorrectionStatus(CORRECTION_ID, ADMIN_ID, {
+        status: 'dibatalkan',
+      } as any),
+    ).rejects.toThrow(
+      "Status 'dibatalkan' tidak dapat disetel lewat endpoint ini. " +
+        'Gunakan endpoint pembatalan koreksi untuk membatalkan koreksi yang sudah disetujui.'
+    );
+    // Tidak ada transisi apa pun yang berjalan.
+    expect(attendance_corrections.updateMany).not.toHaveBeenCalled();
+    expect(attendances.update).not.toHaveBeenCalled();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// CANCEL: pembatalan koreksi yang sudah approved (cancelAttendanceCorrection)
+// ═══════════════════════════════════════════════════════════════════════════
+describe('CANCEL: cancelAttendanceCorrection', () => {
+  /**
+   * Seed koreksi approved dengan snapshot.
+   * - `correctionExtra`: patch baris koreksi (mis. status, createdAt,
+   *   dataSebelum: null).
+   * - `attendanceOverride`: patch baris absen live (default: sesuai
+   *   dataSesudah → snapshotsEqual lolos).
+   * - `dataSebelumExtra`: tambah field di snapshot dataSebelum
+   *   (mis. marker barisDibuatOlehKoreksi: true).
+   * dataSesudah = koreksi_masuk 08:15 (batas toleransi) → status hadir.
+   */
+  function seedCancelFlow(
+    correctionExtra: Record<string, unknown> = {},
+    attendanceOverride?: Record<string, unknown>,
+    dataSebelumExtra?: Record<string, unknown>
+  ) {
+    const createdAt = new Date('2026-12-07T09:00:00.000Z');
+    const dataSebelum: Record<string, unknown> = {
+      jamMasuk: null,
+      jamPulang: null,
+      jamMasukLembur: null,
+      jamPulangLembur: null,
+      status: 'hadir',
+      keterangan: null,
+      dikoreksi: false,
+      barisDibuatOlehKoreksi: false,
+      ...dataSebelumExtra,
+    };
+    const dataSesudah: Record<string, unknown> = {
+      jamMasuk: wibInstant(MONDAY_DEC_7_2026, '08:15').toISOString(),
+      jamPulang: null,
+      jamMasukLembur: null,
+      jamPulangLembur: null,
+      status: 'hadir',
+      keterangan: null,
+      dikoreksi: true,
+    };
+    attendance_corrections.findUnique.mockResolvedValue({
+      id: CORRECTION_ID,
+      employeeId: EMPLOYEE_ID,
+      attendanceId: ATTENDANCE_ID,
+      jenisKoreksi: 'koreksi_masuk',
+      status: 'approved',
+      createdAt,
+      dataSebelum,
+      dataSesudah,
+      ...correctionExtra,
+    });
+    attendances.findUnique.mockResolvedValue({
+      id: ATTENDANCE_ID,
+      jamMasuk: wibInstant(MONDAY_DEC_7_2026, '08:15'),
+      jamPulang: null,
+      jamMasukLembur: null,
+      jamPulangLembur: null,
+      status: 'hadir',
+      keterangan: null,
+      dikoreksi: true,
+      ...attendanceOverride,
+    });
+    return { dataSebelum, dataSesudah, createdAt };
+  }
+
+  test('sukses: restore dataSebelum, guard approved→dibatalkan, log admin_activity_logs', async () => {
+    freezeClockForDec();
+    const { dataSebelum } = seedCancelFlow();
+
+    const result = await cancelAttendanceCorrection(CORRECTION_ID, ADMIN_ID, 'Koreksi salah hari');
+
+    expect(result.status).toBe('dibatalkan');
+    expect(result.id).toBe(CORRECTION_ID);
+    expect(result.dibatalkanOlehId).toBe(ADMIN_ID);
+    expect(result.alasanPembatalan).toBe('Koreksi salah hari');
+    expect(result.dibatalkanPada).toEqual(new Date());
+
+    // 7. Restore absensi ke dataSebelum (null tetap null; dikoreksi → false).
+    const restoreCall = attendances.update.mock.calls[0][0];
+    expect(restoreCall.where).toEqual({ id: ATTENDANCE_ID });
+    expect(restoreCall.data).toMatchObject({
+      jamMasuk: null,
+      jamPulang: null,
+      jamMasukLembur: null,
+      jamPulangLembur: null,
+      status: 'hadir',
+      keterangan: null,
+      dikoreksi: false,
+    });
+
+    // 8. Baris tidak dibuat koreksi → tidak ada null-kan / hapus baris.
+    expect(attendances.delete).not.toHaveBeenCalled();
+    const updateManyCalls = attendance_corrections.updateMany.mock.calls;
+    expect(updateManyCalls).toHaveLength(1);
+    const guardCall = updateManyCalls[0][0];
+    // 9. Guard: status 'approved' → 'dibatalkan' + metadata pembatalan.
+    expect(guardCall.where).toEqual({ id: CORRECTION_ID, status: 'approved' });
+    expect(guardCall.data).toMatchObject({
+      status: 'dibatalkan',
+      dibatalkanOlehId: ADMIN_ID,
+      alasanPembatalan: 'Koreksi salah hari',
+    });
+    expect(guardCall.data.dibatalkanPada).toEqual(new Date());
+
+    // 10. Log di admin_activity_logs (dalam transaksi yang sama).
+    const logCall = admin_activity_logs.create.mock.calls[0][0].data;
+    expect(logCall).toMatchObject({
+      adminId: ADMIN_ID,
+      actionType: 'attendance_correction_cancellation',
+      entityId: CORRECTION_ID,
+      entityType: 'attendance_corrections',
+      action: 'Koreksi absensi dibatalkan',
+      reason: 'Koreksi salah hari',
+    });
+    const metadata = JSON.parse(logCall.metadata as string);
+    expect(metadata.attendanceId).toBe(ATTENDANCE_ID);
+    expect(metadata.barisDibuatOlehKoreksi).toBe(false);
+    expect(metadata.dataSebelum).toEqual(dataSebelum);
+  });
+
+  test('koreksi tidak ditemukan → ditolak, tidak ada tulis apa pun', async () => {
+    freezeClockForDec();
+    attendance_corrections.findUnique.mockResolvedValue(null);
+
+    await expect(
+      cancelAttendanceCorrection('corr-tidak-ada', ADMIN_ID, 'Alasan'),
+    ).rejects.toThrow('Permintaan koreksi tidak ditemukan');
+    expect(attendances.update).not.toHaveBeenCalled();
+    expect(admin_activity_logs.create).not.toHaveBeenCalled();
+  });
+
+  test('status bukan approved (mis. pending) → ditolak', async () => {
+    freezeClockForDec();
+    seedCancelFlow({ status: 'pending' });
+
+    await expect(
+      cancelAttendanceCorrection(CORRECTION_ID, ADMIN_ID, 'Alasan'),
+    ).rejects.toThrow(
+      'Koreksi hanya dapat dibatalkan bila statusnya "disetujui" (approved). Status saat ini: pending.'
+    );
+    expect(attendances.update).not.toHaveBeenCalled();
+  });
+
+  test('koreksi lama tanpa dataSebelum → ditolak dengan pesan jelas', async () => {
+    freezeClockForDec();
+    seedCancelFlow({ dataSebelum: null });
+
+    await expect(
+      cancelAttendanceCorrection(CORRECTION_ID, ADMIN_ID, 'Alasan'),
+    ).rejects.toThrow(
+      'Koreksi ini tidak memiliki data sebelum koreksi sehingga tidak dapat dibatalkan.'
+    );
+    expect(attendances.update).not.toHaveBeenCalled();
+  });
+
+  test('koreksi tidak terkait baris absensi (attendanceId null) → ditolak', async () => {
+    freezeClockForDec();
+    seedCancelFlow({ attendanceId: null });
+
+    await expect(
+      cancelAttendanceCorrection(CORRECTION_ID, ADMIN_ID, 'Alasan'),
+    ).rejects.toThrow(
+      'Koreksi ini tidak terkait baris absensi, sehingga tidak dapat dibatalkan.'
+    );
+    expect(attendances.update).not.toHaveBeenCalled();
+  });
+
+  test('ada koreksi approved yang lebih baru untuk absen sama → ditolak', async () => {
+    freezeClockForDec();
+    seedCancelFlow();
+    attendance_corrections.findFirst.mockResolvedValue({ id: 'corr-baru' });
+
+    await expect(
+      cancelAttendanceCorrection(CORRECTION_ID, ADMIN_ID, 'Alasan'),
+    ).rejects.toThrow(
+      'Ada koreksi lain yang lebih baru dan sudah disetujui untuk data absensi yang sama.'
+    );
+    expect(attendances.update).not.toHaveBeenCalled();
+  });
+
+  test('nilai absensi saat ini berbeda dari dataSesudah → ditolak', async () => {
+    freezeClockForDec();
+    seedCancelFlow({}, { jamMasuk: wibInstant(MONDAY_DEC_7_2026, '10:00') });
+
+    await expect(
+      cancelAttendanceCorrection(CORRECTION_ID, ADMIN_ID, 'Alasan'),
+    ).rejects.toThrow(
+      'Data absensi saat ini tidak sama dengan data yang tercatat setelah koreksi diterapkan, sehingga koreksi tidak dapat dibatalkan.'
+    );
+    expect(attendances.update).not.toHaveBeenCalled();
+  });
+
+  test('baris dibuat koreksi + sudah ada quiz_submissions → ditolak', async () => {
+    freezeClockForDec();
+    seedCancelFlow(undefined, undefined, { barisDibuatOlehKoreksi: true });
+    quiz_submissions.count.mockResolvedValue(2);
+
+    await expect(
+      cancelAttendanceCorrection(CORRECTION_ID, ADMIN_ID, 'Alasan'),
+    ).rejects.toThrow('sudah memiliki jawaban kuis yang terikat');
+    // Tolak sebelum menulis apa pun: tidak ada restore, tidak ada hapus.
+    expect(attendances.update).not.toHaveBeenCalled();
+    expect(attendances.delete).not.toHaveBeenCalled();
+  });
+
+  test('baris dibuat koreksi (tanpa quiz) → null-kan semua koreksi terkait, hapus baris, lalu guard', async () => {
+    freezeClockForDec();
+    seedCancelFlow(undefined, undefined, { barisDibuatOlehKoreksi: true });
+
+    const result = await cancelAttendanceCorrection(CORRECTION_ID, ADMIN_ID, 'Alasan');
+    expect(result.status).toBe('dibatalkan');
+
+    // Urutan tulis: (1) restore, (2) null-kan attendanceId semua koreksi
+    // terkait, (3) hapus baris, (4) guard status.
+    const restoreCall = attendances.update.mock.calls[0][0];
+    expect(restoreCall.where).toEqual({ id: ATTENDANCE_ID });
+
+    const updateManyCalls = attendance_corrections.updateMany.mock.calls;
+    expect(updateManyCalls).toHaveLength(2);
+    expect(updateManyCalls[0][0]).toEqual({
+      where: { attendanceId: ATTENDANCE_ID },
+      data: { attendanceId: null },
+    });
+    expect(attendances.delete).toHaveBeenCalledTimes(1);
+    expect(attendances.delete.mock.calls[0][0]).toEqual({ where: { id: ATTENDANCE_ID } });
+    expect(updateManyCalls[1][0].where).toEqual({ id: CORRECTION_ID, status: 'approved' });
+
+    // Guard log mencatat marker dibuatBaru.
+    const metadata = JSON.parse(
+      admin_activity_logs.create.mock.calls[0][0].data.metadata as string
+    );
+    expect(metadata.barisDibuatOlehKoreksi).toBe(true);
+  });
+
+  test('guard updateMany count=0 (sudah tidak approved) → ditolak', async () => {
+    freezeClockForDec();
+    seedCancelFlow();
+    attendance_corrections.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      cancelAttendanceCorrection(CORRECTION_ID, ADMIN_ID, 'Alasan'),
+    ).rejects.toThrow('Koreksi sudah tidak dalam status approved; pembatalan gagal');
+    // Log tidak tercatat karena transaksi gagal.
+    expect(admin_activity_logs.create).not.toHaveBeenCalled();
+  });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1115,5 +1448,136 @@ describe('Regression: stale keterangan "Tidak Hadir" cleared on koreksi_masuk �
     // Meaningful keterangan preserved (no keterangan property in update = not overwritten)
     expect(updateData).not.toHaveProperty('keterangan');
     expect(updateData.dikoreksi).toBe(true);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// getAttendanceCorrections (server-side filtering: employeeId, tanggal)
+// ═══════════════════════════════════════════════════════════════════════════
+describe('getAttendanceCorrections - server-side filter', () => {
+  const EMPLOYEE_ID = 'emp-0001';
+  const OTHER_EMPLOYEE_ID = 'emp-0002';
+  const CORRECTION_ID = 'corr-1';
+  const MONDAY_DEC_7_2026 = new Date(Date.UTC(2026, 11, 6, 17, 0, 0, 0)); // Sen 7 Des 2026 WIB
+
+  function makeMockData(count: number, employeeId?: string, tanggal?: Date) {
+    return Array.from({ length: count }, (_, i) => ({
+      id: `corr-${i + 1}`,
+      employeeId: employeeId ?? EMPLOYEE_ID,
+      tanggal: tanggal ?? MONDAY_DEC_7_2026,
+      jenisKoreksi: 'koreksi_masuk',
+      status: 'approved',
+      deskripsi: `Koreksi ${i + 1}`,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      attendances: {
+        id: `att-${i + 1}`,
+        employeeId: employeeId ?? EMPLOYEE_ID,
+        tanggal: tanggal ?? MONDAY_DEC_7_2026,
+        jamMasuk: new Date('1970-01-01T08:00:00Z'),
+        jamPulang: new Date('1970-01-01T17:00:00Z'),
+        status: 'hadir',
+        dikoreksi: true,
+      },
+      employee: {
+        id: employeeId ?? EMPLOYEE_ID,
+        name: employeeId ? 'Budi' : 'Andi',
+        nip: employeeId ? 'NIP001' : 'NIP002',
+        jabatan: { kode: 'MAN', nama: 'Manager' },
+      },
+    }));
+  }
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(Date.UTC(2026, 11, 7, 10, 0, 0, 0))); // 7 Des 2026 10:00 UTC
+    resetMocks();
+  });
+
+  test('tanpa filter → mengembalikan semua data', async () => {
+    const mockData = makeMockData(3);
+    attendance_corrections.findMany.mockResolvedValue(mockData);
+    attendance_corrections.count.mockResolvedValue(3);
+
+    const result = await getAttendanceCorrections({ page: 1, limit: 10 });
+
+    expect(attendance_corrections.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {},
+      })
+    );
+    expect(attendance_corrections.count).toHaveBeenCalled();
+    expect(result.total).toBe(3);
+  });
+
+  test('dengan employeeId → filter where.employeeId', async () => {
+    const mockData = [
+      ...makeMockData(2, EMPLOYEE_ID),
+      ...makeMockData(1, OTHER_EMPLOYEE_ID),
+    ];
+    attendance_corrections.findMany.mockResolvedValue(mockData);
+    attendance_corrections.count.mockResolvedValue(3);
+
+    const result = await getAttendanceCorrections({ employeeId: EMPLOYEE_ID, page: 1, limit: 10 });
+
+    expect(attendance_corrections.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { employeeId: EMPLOYEE_ID },
+      })
+    );
+    // findMany returns all because count is separate
+    expect(result.data.length).toBe(3);
+  });
+
+  test('dengan tanggal → filter tanggal sebagai rentang Jakarta (00:00 WIB - 24:00 WIB)', async () => {
+    const mockData = makeMockData(3);
+    attendance_corrections.findMany.mockResolvedValue(mockData);
+    attendance_corrections.count.mockResolvedValue(3);
+
+    // 7 Des 2026 WIB = 17:00 UTC 6 Des - 17:00 UTC 7 Des
+    // Tanggal yang diberikan: 2026-12-07
+    const result = await getAttendanceCorrections({ tanggal: '2026-12-07', page: 1, limit: 10 });
+
+    const whereArg = attendance_corrections.findMany.mock.calls[0][0].where;
+    // Tanggal 2026-12-07 (YYYY-MM-DD) dipetakan ke Date nolamanya
+    const dayDate = new Date('2026-12-07T00:00:00Z');
+    // getJakartaDayBounds(dayDate) = { dayStart: 17:00 UTC 6 Des, dayEndExclusive: 17:00 UTC 7 Des }
+    expect(whereArg.tanggal.gte).toEqual(new Date(Date.UTC(2026, 11, 6, 17, 0, 0, 0)));
+    expect(whereArg.tanggal.lt).toEqual(new Date(Date.UTC(2026, 11, 7, 17, 0, 0, 0)));
+  });
+
+  test('dengan both employeeId dan tanggal → filter gabungan', async () => {
+    const mockData = makeMockData(1, EMPLOYEE_ID);
+    attendance_corrections.findMany.mockResolvedValue(mockData);
+    attendance_corrections.count.mockResolvedValue(1);
+
+    await getAttendanceCorrections({
+      employeeId: EMPLOYEE_ID,
+      tanggal: '2026-12-07',
+      page: 1,
+      limit: 10,
+    });
+
+    const whereArg = attendance_corrections.findMany.mock.calls[0][0].where;
+    expect(whereArg.employeeId).toBe(EMPLOYEE_ID);
+    expect(whereArg.tanggal.gte).toBeDefined();
+    expect(whereArg.tanggal.lt).toBeDefined();
+  });
+
+  test('status dan jenisKoreksi tetap dikirim ke server', async () => {
+    const mockData = makeMockData(3);
+    attendance_corrections.findMany.mockResolvedValue(mockData);
+    attendance_corrections.count.mockResolvedValue(3);
+
+    const result = await getAttendanceCorrections({
+      status: 'approved',
+      jenisKoreksi: 'koreksi_masuk',
+      page: 1,
+      limit: 10,
+    });
+
+    const whereArg = attendance_corrections.findMany.mock.calls[0][0].where;
+    expect(whereArg.status).toBe('approved');
+    expect(whereArg.jenisKoreksi).toBe('koreksi_masuk');
   });
 });

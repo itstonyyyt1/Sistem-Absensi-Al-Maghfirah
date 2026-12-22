@@ -76,11 +76,11 @@ export async function ensureAttendanceForCorrection(
   employeeId: string,
   date: Date,
   tx: Prisma.TransactionClient = getDb()
-): Promise<{ id: string; tanggal: Date }> {
+): Promise<{ id: string; tanggal: Date; dibuatBaru: boolean }> {
   // Lookup dalam transaksi agar melihat baris yang baru saja dibuat oleh
   // transaksi yang sama (isolasi Read Committed).
   const found = await findAttendanceInTx(tx, employeeId, date);
-  if (found) return found;
+  if (found) return { id: found.id, tanggal: found.tanggal, dibuatBaru: false };
 
   // Hari libur rutin? Tolak dengan error ramah + daftar tanggal tersedia.
   const dayIndex = getDayIndexInJakarta(date);
@@ -128,7 +128,7 @@ export async function ensureAttendanceForCorrection(
       dikoreksi: true,
     },
   });
-  return { id: created.id, tanggal: created.tanggal };
+  return { id: created.id, tanggal: created.tanggal, dibuatBaru: true };
 }
 
 /**
@@ -557,6 +557,41 @@ async function buildAttendanceUpdateForCorrection(
 }
 
 /**
+ * Field snapshot absensi yang disimpan di dataSebelum/dataSesudah koreksi
+ * (dipakai pembatalan koreksi untuk memverifikasi & memulihkan nilai).
+ */
+export const CANCELLATION_SNAPSHOT_FIELDS = [
+  'jamMasuk',
+  'jamPulang',
+  'jamMasukLembur',
+  'jamPulangLembur',
+  'status',
+  'keterangan',
+  'dikoreksi',
+] as const;
+
+/**
+ * Ambil subset snapshot dari sebuah baris/objek dan normalisasi Date →
+ * ISO string agar perbandingan dengan nilai JSONB (ISO string) konsisten.
+ */
+function normalizeSnapshot(row: Record<string, unknown> | null | undefined): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const field of CANCELLATION_SNAPSHOT_FIELDS) {
+    const value = row?.[field];
+    out[field] = value instanceof Date ? value.toISOString() : value ?? null;
+  }
+  return out;
+}
+
+/** Apakah dua snapshot (ISO-normal) memiliki nilai yang sama. */
+function snapshotsEqual(a: unknown, b: unknown): boolean {
+  return (
+    JSON.stringify(normalizeSnapshot(a as Record<string, unknown>)) ===
+    JSON.stringify(normalizeSnapshot(b as Record<string, unknown>))
+  );
+}
+
+/**
  * Apply the corrected times of a correction to the underlying attendance
  * record so that Laporan & Rekap (admin) dan Riwayat Kehadiran (karyawan)
  * menampilkan data yang sudah dikoreksi.
@@ -564,27 +599,61 @@ async function buildAttendanceUpdateForCorrection(
  * `tx` (opsional) adalah client transaksi; default `getDb()`. Saat dipanggil
  * dari dalam transaksi atomik koreksi admin, seluruh baca/tulis di sini ikut
  * berada dalam transaksi yang sama.
+ *
+ * Mengembalikan `{ dataSebelum, dataSesudah }`: snapshot nilai absensi
+ * SEBELUM dan SESUDAH penerapan, untuk disimpan di baris koreksi (fitur
+ * pembatalan). `barisDibuatOlehKoreksi` (marker apakah baris absen dibuat
+ * oleh koreksi ini) ditambahkan oleh pemanggil karena diketahui dari
+ * konteks pemanggil, bukan dari barisnya.
  */
 async function applyCorrectionTimesToAttendance(
   correctionId: string,
   tx: Prisma.TransactionClient = getDb()
-) {
+): Promise<{ dataSebelum: Record<string, unknown>; dataSesudah: Record<string, unknown> } | null> {
   const correction = await tx.attendance_corrections.findUnique({
     where: { id: correctionId },
   });
-  if (!correction || !correction.attendanceId) return;
+  if (!correction || !correction.attendanceId) return null;
 
   const attendance = await tx.attendances.findUnique({
     where: { id: correction.attendanceId },
+    select: {
+      id: true,
+      tanggal: true,
+      jamMasuk: true,
+      jamPulang: true,
+      jamMasukLembur: true,
+      jamPulangLembur: true,
+      status: true,
+      keterangan: true,
+      dikoreksi: true,
+    },
   });
-  if (!attendance) return;
+  if (!attendance) return null;
 
-  const update = await buildAttendanceUpdateForCorrection(attendance, correction);
+  const dataSebelum = normalizeSnapshot(attendance);
+
+  const update = await buildAttendanceUpdateForCorrection(
+    {
+      tanggal: attendance.tanggal,
+      jamMasukLembur: attendance.jamMasukLembur,
+      jamPulangLembur: attendance.jamPulangLembur,
+      keterangan: attendance.keterangan ?? null,
+    },
+    correction
+  );
 
   await tx.attendances.update({
     where: { id: attendance.id },
     data: update,
   });
+
+  const dataSesudah: Record<string, unknown> = { ...dataSebelum };
+  for (const [key, value] of Object.entries(update)) {
+    dataSesudah[key] = value instanceof Date ? value.toISOString() : value ?? null;
+  }
+
+  return { dataSebelum, dataSesudah };
 }
 
 /**
@@ -593,7 +662,7 @@ async function applyCorrectionTimesToAttendance(
 export async function getAttendanceCorrections(
   params: AttendanceCorrectionSearchParams
 ): Promise<AttendanceCorrectionResponse> {
-  const { status, jenisKoreksi, adminId, page = 1, limit = 10 } = params;
+  const { status, jenisKoreksi, adminId, employeeId, tanggal, page = 1, limit = 10 } = params;
   const skip = (page - 1) * limit;
   const db = getDb();
 
@@ -602,6 +671,15 @@ export async function getAttendanceCorrections(
   if (status) where.status = status;
   if (jenisKoreksi) where.jenisKoreksi = jenisKoreksi;
   if (adminId) where.adminId = adminId;
+  if (employeeId) where.employeeId = employeeId;
+  if (tanggal) {
+    // Filter satu hari penuh zona Asia/Jakarta: `tanggal` (YYYY-MM-DD)
+    // mewakili 00:00–24:00 WIB, yang tersimpan sebagai rentang UTC
+    // [17:00 D-1, 17:00 D).
+    const dayDate = new Date(`${tanggal}T00:00:00Z`);
+    const { dayStart, dayEndExclusive } = getJakartaDayBounds(dayDate);
+    where.tanggal = { gte: dayStart, lt: dayEndExclusive };
+  }
 
   const [data, total] = await Promise.all([
     db.attendance_corrections.findMany({
@@ -879,16 +957,28 @@ export async function createAdminAttendanceCorrection(
 
     // Apply the correction to the attendance record immediately so that
     // Laporan & Rekap (admin) dan Riwayat Kehadiran (karyawan) menampilkan
-    // data yang sudah dikoreksi.
-    await applyCorrectionTimesToAttendance(created.id, tx);
+    // data yang sudah dikoreksi. Snapshot sebelum/ sesudah diambil di sini
+    // untuk fitur pembatalan (restore + verifikasi).
+    const snapshot = await applyCorrectionTimesToAttendance(created.id, tx);
 
-    // Koreksi langsung diterapkan oleh admin, tandai statusnya approved
+    // Koreksi langsung diterapkan oleh admin, tandai statusnya approved.
+    // Sertakan dataSebelum/dataSesudah; marker barisDibuatOlehKoreksi di
+    // dataSebelum menandakan apakah baris absen dibuat oleh koreksi ini.
     const updatedCorrection = await tx.attendance_corrections.update({
       where: { id: created.id },
       data: {
         status: 'approved' as AttendanceCorrectionStatus,
         approvedAt: new Date(),
         approvedById: input.adminId,
+        ...(snapshot
+          ? {
+              dataSebelum: {
+                ...snapshot.dataSebelum,
+                barisDibuatOlehKoreksi: attendance.dibuatBaru,
+              } as Prisma.InputJsonValue,
+              dataSesudah: snapshot.dataSesudah as Prisma.InputJsonValue,
+            }
+          : {}),
       },
     });
 
@@ -933,6 +1023,205 @@ export async function createAdminActivityLog(params: {
 }
 
 /**
+ * Batalkan koreksi absensi yang sudah disetujui (status 'approved').
+ *
+ * Hanya boleh dilakukan oleh admin. Syarat:
+ *  - koreksi statusnya 'approved' dan dataSebelum tersimpan (koreksi lama
+ *    tanpa snapshot ditolak dengan pesan jelas);
+ *  - tidak ada koreksi approved yang lebih baru untuk baris absen yang sama;
+ *  - nilai absensi sekarang sama dengan dataSesudah (belum diubah setelah
+ *    koreksi diterapkan);
+ *  - bila baris absen dibuat oleh koreksi ini, tidak boleh ada
+ *    quiz_submissions yang mereferensinya.
+ *
+ * Semua aksi berada dalam SATU transaksi atomik (db.$transaction):
+ *  - pulihkan absensi ke dataSebelum;
+ *  - bila baris dibuat oleh koreksi ini: null-kan attendanceId pada SEMUA
+ *    koreksi yang mereferensinya, lalu hapus baris absen (FK
+ *    attendance_corrections onDelete Cascade);
+ *  - guard updateMany status 'approved' → 'dibatalkan' (count === 1);
+ *  - catat di admin_activity_logs.
+ */
+export async function cancelAttendanceCorrection(
+  id: string,
+  adminId: string,
+  alasan: string
+): Promise<any> {
+  const db = getDb();
+
+  const result = await db.$transaction(async (tx: Prisma.TransactionClient) => {
+    // 1. Ambil koreksi.
+    const correction = await tx.attendance_corrections.findUnique({
+      where: { id },
+    });
+    if (!correction) {
+      throw new Error('Permintaan koreksi tidak ditemukan');
+    }
+
+    // 2. Status harus 'approved'.
+    if (correction.status !== 'approved') {
+      throw new Error(
+        'Koreksi hanya dapat dibatalkan bila statusnya "disetujui" (approved). ' +
+        `Status saat ini: ${correction.status}.`
+      );
+    }
+
+    // 3. dataSebelum wajib tersimpan (koreksi lama tanpa snapshot ditolak).
+    if (!correction.dataSebelum) {
+      throw new Error(
+        'Koreksi ini tidak memiliki data sebelum koreksi sehingga tidak dapat ' +
+        'dibatalkan. Ini kemungkinan koreksi lama yang dibuat sebelum fitur ' +
+        'pembatalan tersedia.'
+      );
+    }
+    if (!correction.attendanceId) {
+      throw new Error('Koreksi ini tidak terkait baris absensi, sehingga tidak dapat dibatalkan.');
+    }
+
+    const dataSebelum = correction.dataSebelum as Record<string, unknown>;
+    const dataSesudah = correction.dataSesudah as Record<string, unknown>;
+    const dibuatBaru = dataSebelum.barisDibuatOlehKoreksi === true;
+
+    // 4. Tolak bila ada koreksi approved yang lebih baru untuk absen sama.
+    const newerApproved = await tx.attendance_corrections.findFirst({
+      where: {
+        attendanceId: correction.attendanceId,
+        status: 'approved',
+        id: { not: correction.id },
+        createdAt: { gt: correction.createdAt },
+      },
+      select: { id: true },
+    });
+    if (newerApproved) {
+      throw new Error(
+        'Ada koreksi lain yang lebih baru dan sudah disetujui untuk data absensi ' +
+        'yang sama. Batalkan koreksi yang lebih baru terlebih dahulu.'
+      );
+    }
+
+    // 5. Nilai absensi sekarang harus sama dengan dataSesudah.
+    const attendance = await tx.attendances.findUnique({
+      where: { id: correction.attendanceId },
+      select: {
+        jamMasuk: true,
+        jamPulang: true,
+        jamMasukLembur: true,
+        jamPulangLembur: true,
+        status: true,
+        keterangan: true,
+        dikoreksi: true,
+      },
+    });
+    if (!attendance) {
+      throw new Error('Data absensi terkait tidak ditemukan.');
+    }
+    if (!snapshotsEqual(attendance, dataSesudah)) {
+      throw new Error(
+        'Data absensi saat ini tidak sama dengan data yang tercatat setelah ' +
+        'koreksi diterapkan, sehingga koreksi tidak dapat dibatalkan.'
+      );
+    }
+
+    // 6. Bila baris dibuat oleh koreksi ini, tolak bila ada quiz_submissions.
+    if (dibuatBaru) {
+      const quizCount = await tx.quiz_submissions.count({
+        where: { attendanceId: correction.attendanceId },
+      });
+      if (quizCount > 0) {
+        throw new Error(
+          'Baris absensi ini dibuat oleh koreksi dan sudah memiliki jawaban kuis ' +
+          'yang terikat, sehingga koreksi tidak dapat dibatalkan.'
+        );
+      }
+    }
+
+    // 7. Pulihkan absensi ke dataSebelum.
+    // Nilai di dataSebelum (JSONB): tanggal disimpan sebagai ISO string,
+    // jadi konversi kembali ke Date untuk field DateTime.
+    const DATE_SNAPSHOT_FIELDS = new Set([
+      'jamMasuk',
+      'jamPulang',
+      'jamMasukLembur',
+      'jamPulangLembur',
+    ]);
+    const restore: Record<string, unknown> = {};
+    for (const field of CANCELLATION_SNAPSHOT_FIELDS) {
+      const value = dataSebelum[field];
+      if (value === null || value === undefined) {
+        restore[field] = null;
+      } else if (field === 'dikoreksi') {
+        restore[field] = Boolean(value);
+      } else if (DATE_SNAPSHOT_FIELDS.has(field)) {
+        restore[field] = value instanceof Date ? value : new Date(String(value));
+      } else {
+        restore[field] = value;
+      }
+    }
+    await tx.attendances.update({
+      where: { id: correction.attendanceId },
+      data: restore,
+    });
+
+    // 8. Bila baris dibuat oleh koreksi: null-kan semua koreksi yang
+    //    mereferensinya, lalu hapus baris absen (FK Cascade).
+    if (dibuatBaru) {
+      await tx.attendance_corrections.updateMany({
+        where: { attendanceId: correction.attendanceId },
+        data: { attendanceId: null },
+      });
+      await tx.attendances.delete({
+        where: { id: correction.attendanceId },
+      });
+    }
+
+    // 9. Guard transisi: approved → dibatalkan (hanya jika masih 'approved').
+    const now = new Date();
+    const guard = await tx.attendance_corrections.updateMany({
+      where: { id: correction.id, status: 'approved' },
+      data: {
+        status: 'dibatalkan',
+        dibatalkanPada: now,
+        dibatalkanOlehId: adminId,
+        alasanPembatalan: alasan,
+      },
+    });
+    if (guard.count !== 1) {
+      throw new Error(
+        'Koreksi sudah tidak dalam status approved; pembatalan gagal ' +
+        '(kemungkinan koreksi sudah dibatalkan atau diubah oleh admin lain).'
+      );
+    }
+
+    // 10. Catat di admin_activity_logs (dalam transaksi yang sama).
+    await tx.admin_activity_logs.create({
+      data: {
+        adminId,
+        actionType: 'attendance_correction_cancellation',
+        entityId: correction.id,
+        entityType: 'attendance_corrections',
+        action: 'Koreksi absensi dibatalkan',
+        reason: alasan,
+        metadata: JSON.stringify({
+          attendanceId: correction.attendanceId,
+          barisDibuatOlehKoreksi: dibuatBaru,
+          dataSebelum,
+        }),
+      },
+    });
+
+    return {
+      id: correction.id,
+      status: 'dibatalkan',
+      dibatalkanPada: now,
+      dibatalkanOlehId: adminId,
+      alasanPembatalan: alasan,
+    };
+  });
+
+  return result;
+}
+
+/**
  * Update attendance correction status (admin approval/rejection)
  * Admin can approve corrections and the system will update the attendance record
  */
@@ -964,6 +1253,16 @@ export async function updateAttendanceCorrectionStatus(
 
   if (!correction) {
     throw new Error('Permintaan koreksi tidak ditemukan');
+  }
+
+  // 'dibatalkan' tidak dapat disetel lewat endpoint [id]/status —
+  // pembatalan koreksi hanya boleh lewat endpoint [id]/cancel. Skema
+  // Zod sudah menolak 'dibatalkan'; pengecekan ini guard tambahan.
+  if ((input.status as string) === 'dibatalkan') {
+    throw new Error(
+      "Status 'dibatalkan' tidak dapat disetel lewat endpoint ini. " +
+      'Gunakan endpoint pembatalan koreksi untuk membatalkan koreksi yang sudah disetujui.'
+    );
   }
 
   // Get admin info
@@ -1011,23 +1310,13 @@ export async function updateAttendanceCorrectionStatus(
 
     // If approved, apply the corrected times to the attendance record so
     // Laporan & Rekap dan Riwayat Kehadiran menampilkan data yang dikoreksi.
+    // Snapshot dataSebelum/dataSesudah disimpan di baris koreksi untuk
+    // mendukung fitur pembatalan. (Jalur approval hanya
+    // pending→approved untuk baris yang sudah ada, jadi marker
+    // barisDibuatOlehKoreksi tidak diperlukan di sini.)
+    let snapshot: { dataSebelum: Record<string, unknown>; dataSesudah: Record<string, unknown> } | null = null;
     if (input.status === 'approved' && correction.attendanceId) {
-      const attendance = correction.attendances;
-      if (attendance) {
-        const attendanceUpdateData = await buildAttendanceUpdateForCorrection(
-          {
-            tanggal: attendance.tanggal,
-            jamMasukLembur: attendance.jamMasukLembur,
-            jamPulangLembur: attendance.jamPulangLembur,
-            keterangan: attendance.keterangan ?? null,
-          },
-          correction
-        );
-        await tx.attendances.update({
-          where: { id: correction.attendanceId },
-          data: attendanceUpdateData,
-        });
-      }
+      snapshot = await applyCorrectionTimesToAttendance(id, tx);
     }
 
     // Update attendance correction with status and admin notes.
@@ -1040,6 +1329,12 @@ export async function updateAttendanceCorrectionStatus(
         alasanPenolakan: input.status === 'rejected' ? input.alasanPenolakan || null : null,
         approvedAt: input.status === 'approved' ? new Date() : null,
         approvedById: input.status === 'approved' ? adminId : null,
+        ...(snapshot
+          ? {
+              dataSebelum: snapshot.dataSebelum as Prisma.InputJsonValue,
+              dataSesudah: snapshot.dataSesudah as Prisma.InputJsonValue,
+            }
+          : {}),
       },
       include: {
         attendances: {
