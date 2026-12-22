@@ -46,6 +46,8 @@ const attendance_corrections = {
   findFirst:  vi.fn(),
   update:     vi.fn(),
   updateMany: vi.fn(),
+  findMany:   vi.fn(),
+  count:      vi.fn(),
 };
 const quiz_submissions = {
   count: vi.fn(),
@@ -87,6 +89,8 @@ let cancelAttendanceCorrection:
   typeof import('./attendance-correction.service').cancelAttendanceCorrection;
 let ensureAttendanceForCorrection:
   typeof import('./attendance-correction.service').ensureAttendanceForCorrection;
+let getAttendanceCorrections:
+  typeof import('./attendance-correction.service').getAttendanceCorrections;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Konstanta & fixture
@@ -205,6 +209,7 @@ beforeAll(async () => {
   updateAttendanceCorrectionStatus = corr.updateAttendanceCorrectionStatus;
   cancelAttendanceCorrection = corr.cancelAttendanceCorrection;
   ensureAttendanceForCorrection = corr.ensureAttendanceForCorrection;
+  getAttendanceCorrections = corr.getAttendanceCorrections;
 });
 
 beforeEach(() => resetMocks());
@@ -1443,5 +1448,136 @@ describe('Regression: stale keterangan "Tidak Hadir" cleared on koreksi_masuk �
     // Meaningful keterangan preserved (no keterangan property in update = not overwritten)
     expect(updateData).not.toHaveProperty('keterangan');
     expect(updateData.dikoreksi).toBe(true);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// getAttendanceCorrections (server-side filtering: employeeId, tanggal)
+// ═══════════════════════════════════════════════════════════════════════════
+describe('getAttendanceCorrections - server-side filter', () => {
+  const EMPLOYEE_ID = 'emp-0001';
+  const OTHER_EMPLOYEE_ID = 'emp-0002';
+  const CORRECTION_ID = 'corr-1';
+  const MONDAY_DEC_7_2026 = new Date(Date.UTC(2026, 11, 6, 17, 0, 0, 0)); // Sen 7 Des 2026 WIB
+
+  function makeMockData(count: number, employeeId?: string, tanggal?: Date) {
+    return Array.from({ length: count }, (_, i) => ({
+      id: `corr-${i + 1}`,
+      employeeId: employeeId ?? EMPLOYEE_ID,
+      tanggal: tanggal ?? MONDAY_DEC_7_2026,
+      jenisKoreksi: 'koreksi_masuk',
+      status: 'approved',
+      deskripsi: `Koreksi ${i + 1}`,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      attendances: {
+        id: `att-${i + 1}`,
+        employeeId: employeeId ?? EMPLOYEE_ID,
+        tanggal: tanggal ?? MONDAY_DEC_7_2026,
+        jamMasuk: new Date('1970-01-01T08:00:00Z'),
+        jamPulang: new Date('1970-01-01T17:00:00Z'),
+        status: 'hadir',
+        dikoreksi: true,
+      },
+      employee: {
+        id: employeeId ?? EMPLOYEE_ID,
+        name: employeeId ? 'Budi' : 'Andi',
+        nip: employeeId ? 'NIP001' : 'NIP002',
+        jabatan: { kode: 'MAN', nama: 'Manager' },
+      },
+    }));
+  }
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(Date.UTC(2026, 11, 7, 10, 0, 0, 0))); // 7 Des 2026 10:00 UTC
+    resetMocks();
+  });
+
+  test('tanpa filter → mengembalikan semua data', async () => {
+    const mockData = makeMockData(3);
+    attendance_corrections.findMany.mockResolvedValue(mockData);
+    attendance_corrections.count.mockResolvedValue(3);
+
+    const result = await getAttendanceCorrections({ page: 1, limit: 10 });
+
+    expect(attendance_corrections.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {},
+      })
+    );
+    expect(attendance_corrections.count).toHaveBeenCalled();
+    expect(result.total).toBe(3);
+  });
+
+  test('dengan employeeId → filter where.employeeId', async () => {
+    const mockData = [
+      ...makeMockData(2, EMPLOYEE_ID),
+      ...makeMockData(1, OTHER_EMPLOYEE_ID),
+    ];
+    attendance_corrections.findMany.mockResolvedValue(mockData);
+    attendance_corrections.count.mockResolvedValue(3);
+
+    const result = await getAttendanceCorrections({ employeeId: EMPLOYEE_ID, page: 1, limit: 10 });
+
+    expect(attendance_corrections.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { employeeId: EMPLOYEE_ID },
+      })
+    );
+    // findMany returns all because count is separate
+    expect(result.data.length).toBe(3);
+  });
+
+  test('dengan tanggal → filter tanggal sebagai rentang Jakarta (00:00 WIB - 24:00 WIB)', async () => {
+    const mockData = makeMockData(3);
+    attendance_corrections.findMany.mockResolvedValue(mockData);
+    attendance_corrections.count.mockResolvedValue(3);
+
+    // 7 Des 2026 WIB = 17:00 UTC 6 Des - 17:00 UTC 7 Des
+    // Tanggal yang diberikan: 2026-12-07
+    const result = await getAttendanceCorrections({ tanggal: '2026-12-07', page: 1, limit: 10 });
+
+    const whereArg = attendance_corrections.findMany.mock.calls[0][0].where;
+    // Tanggal 2026-12-07 (YYYY-MM-DD) dipetakan ke Date nolamanya
+    const dayDate = new Date('2026-12-07T00:00:00Z');
+    // getJakartaDayBounds(dayDate) = { dayStart: 17:00 UTC 6 Des, dayEndExclusive: 17:00 UTC 7 Des }
+    expect(whereArg.tanggal.gte).toEqual(new Date(Date.UTC(2026, 11, 6, 17, 0, 0, 0)));
+    expect(whereArg.tanggal.lt).toEqual(new Date(Date.UTC(2026, 11, 7, 17, 0, 0, 0)));
+  });
+
+  test('dengan both employeeId dan tanggal → filter gabungan', async () => {
+    const mockData = makeMockData(1, EMPLOYEE_ID);
+    attendance_corrections.findMany.mockResolvedValue(mockData);
+    attendance_corrections.count.mockResolvedValue(1);
+
+    await getAttendanceCorrections({
+      employeeId: EMPLOYEE_ID,
+      tanggal: '2026-12-07',
+      page: 1,
+      limit: 10,
+    });
+
+    const whereArg = attendance_corrections.findMany.mock.calls[0][0].where;
+    expect(whereArg.employeeId).toBe(EMPLOYEE_ID);
+    expect(whereArg.tanggal.gte).toBeDefined();
+    expect(whereArg.tanggal.lt).toBeDefined();
+  });
+
+  test('status dan jenisKoreksi tetap dikirim ke server', async () => {
+    const mockData = makeMockData(3);
+    attendance_corrections.findMany.mockResolvedValue(mockData);
+    attendance_corrections.count.mockResolvedValue(3);
+
+    const result = await getAttendanceCorrections({
+      status: 'approved',
+      jenisKoreksi: 'koreksi_masuk',
+      page: 1,
+      limit: 10,
+    });
+
+    const whereArg = attendance_corrections.findMany.mock.calls[0][0].where;
+    expect(whereArg.status).toBe('approved');
+    expect(whereArg.jenisKoreksi).toBe('koreksi_masuk');
   });
 });

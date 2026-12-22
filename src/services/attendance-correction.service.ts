@@ -662,7 +662,7 @@ async function applyCorrectionTimesToAttendance(
 export async function getAttendanceCorrections(
   params: AttendanceCorrectionSearchParams
 ): Promise<AttendanceCorrectionResponse> {
-  const { status, jenisKoreksi, adminId, page = 1, limit = 10 } = params;
+  const { status, jenisKoreksi, adminId, employeeId, tanggal, page = 1, limit = 10 } = params;
   const skip = (page - 1) * limit;
   const db = getDb();
 
@@ -671,6 +671,15 @@ export async function getAttendanceCorrections(
   if (status) where.status = status;
   if (jenisKoreksi) where.jenisKoreksi = jenisKoreksi;
   if (adminId) where.adminId = adminId;
+  if (employeeId) where.employeeId = employeeId;
+  if (tanggal) {
+    // Filter satu hari penuh zona Asia/Jakarta: `tanggal` (YYYY-MM-DD)
+    // mewakili 00:00–24:00 WIB, yang tersimpan sebagai rentang UTC
+    // [17:00 D-1, 17:00 D).
+    const dayDate = new Date(`${tanggal}T00:00:00Z`);
+    const { dayStart, dayEndExclusive } = getJakartaDayBounds(dayDate);
+    where.tanggal = { gte: dayStart, lt: dayEndExclusive };
+  }
 
   const [data, total] = await Promise.all([
     db.attendance_corrections.findMany({

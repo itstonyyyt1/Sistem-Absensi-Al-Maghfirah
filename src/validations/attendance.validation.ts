@@ -187,6 +187,11 @@ export const attendanceCorrectionSearchParamsSchema = z.object({
   status: z.enum(ATTENDANCE_CORRECTION_STATUS_OPTIONS).optional(),
   jenisKoreksi: z.enum(ATTENDANCE_JENIS_KOREKSI_OPTIONS).optional(),
   adminId: z.string().optional(),
+  employeeId: z.string().min(1).optional(),
+  tanggal: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Format tanggal harus YYYY-MM-DD')
+    .optional(),
   page: z.number().min(1).default(1),
   limit: z.number().min(1).max(100).default(10),
 });

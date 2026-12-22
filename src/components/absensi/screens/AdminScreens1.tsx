@@ -23,6 +23,7 @@ import {
   CalendarDays,
   AlertTriangle,
   ExternalLink,
+  History,
 } from "lucide-react";
 import {
   Card,
@@ -40,7 +41,7 @@ import { Field, TextInput, TextArea, SelectInput, Dash } from "../shared/form";
 import type { LeaveRequestListItem } from "@/validations/leave.validation";
 import { Modal } from "./AbsensiScreen";
 import { PENGAJUAN_LIST } from "../shared/data";
-import { cn, formatTimeInJakarta, getCurrentDateInJakarta, getDayIndexInJakarta, getJakartaDayBounds } from "@/lib/utils";
+import { cn, attendanceDateToJakartaString, formatTimeInJakarta, getCurrentDateInJakarta, getDayIndexInJakarta, getJakartaDayBounds } from "@/lib/utils";
 
 interface MonitoringData {
   id: string;
@@ -951,6 +952,15 @@ export function PersetujuanPengajuan() {
 
 /* =============== Koreksi Absensi =============== */
 
+// Label tampilan untuk nilai jenisKoreksi yang tersimpan di database
+// (menggunakan underscore — server menormalisasi "koreksi-masuk" → "koreksi_masuk").
+const JENIS_KOREKSI_LABELS: Record<string, string> = {
+  koreksi_masuk: "Koreksi Masuk",
+  koreksi_pulang: "Koreksi Pulang",
+  koreksi_keduanya: "Koreksi Keduanya",
+  koreksi_pulang_lembur: "Koreksi Pulang Lembur",
+};
+
 export function KoreksiAbsensi() {
   const [showSuccess, setShowSuccess] = React.useState(false);
   const [koreksiType, setKoreksiType] = React.useState("koreksi-masuk");
@@ -980,6 +990,182 @@ export function KoreksiAbsensi() {
   >([]);
   const [isLoadingAvailableDates, setIsLoadingAvailableDates] = React.useState(false);
   const [correctionErrorDates, setCorrectionErrorDates] = React.useState<string[] | null>(null);
+
+  /* ============ Riwayat Koreksi Absensi ============ */
+  // Riwayat koreksi dimuat dari GET /api/attendance-corrections (paginasi
+  // 10 per halaman). Server mendukung filter status & jenisKoreksi; filter
+  // karyawan & tanggal diterapkan di sisi klien terhadap halaman yang
+  // sedang dimuat.
+  interface RiwayatKoreksiRow {
+    id: string;
+    tanggal: string;
+    jenisKoreksi: string;
+    deskripsi: string;
+    status: string;
+    createdAt: string;
+    alasanPembatalan?: string | null;
+    dibatalkanPada?: string | null;
+    employee: { name: string; nip: string; jabatan: string | null } | null;
+  }
+  const [riwayatKoreksi, setRiwayatKoreksi] = React.useState<RiwayatKoreksiRow[]>([]);
+  const [riwayatTotal, setRiwayatTotal] = React.useState(0);
+  const [riwayatPage, setRiwayatPage] = React.useState(1);
+  const [riwayatTotalPages, setRiwayatTotalPages] = React.useState(1);
+  const [riwayatLoading, setRiwayatLoading] = React.useState(true);
+  const [riwayatError, setRiwayatError] = React.useState("");
+  const RIWAYAT_LIMIT = 10;
+  // Pemicu reload: dinaikkan setelah koreksi baru tersimpan / koreksi
+  // berhasil dibatalkan, agar daftar selalu menampilkan data terbaru.
+  const [riwayatRefresh, setRiwayatRefresh] = React.useState(0);
+  const refreshRiwayatKoreksi = () => setRiwayatRefresh((prev) => prev + 1);
+
+  // Seluruh filter riwayat diterapkan di server; perubahan filter
+  // mengembalikan daftar ke halaman 1.
+  const [filterRiwayatEmployeeId, setFilterRiwayatEmployeeId] = React.useState("");
+  const [filterRiwayatTanggal, setFilterRiwayatTanggal] = React.useState("");
+  const [filterRiwayatJenis, setFilterRiwayatJenis] = React.useState("");
+  const [filterRiwayatStatus, setFilterRiwayatStatus] = React.useState("");
+
+  // Baris koreksi yang sedang dikonfirmasi pembatalannya (status approved).
+  const [cancelTarget, setCancelTarget] = React.useState<{ id: string; label: string } | null>(null);
+  const [cancelAlasan, setCancelAlasan] = React.useState("");
+  const [cancelBusy, setCancelBusy] = React.useState(false);
+  const [cancelError, setCancelError] = React.useState("");
+
+  const loadRiwayatKoreksi = React.useCallback(
+    (
+      page: number,
+      filters: {
+        employeeId: string;
+        tanggal: string;
+        jenis: string;
+        status: string;
+      }
+    ) => {
+      setRiwayatLoading(true);
+      setRiwayatError("");
+      const params = new URLSearchParams({
+        page: String(page),
+        limit: String(RIWAYAT_LIMIT),
+      });
+      if (filters.employeeId) params.set("employeeId", filters.employeeId);
+      if (filters.tanggal) params.set("tanggal", filters.tanggal);
+      if (filters.jenis) params.set("jenisKoreksi", filters.jenis);
+      if (filters.status) params.set("status", filters.status);
+      fetch(`/api/attendance-corrections?${params.toString()}`, {
+        credentials: "include",
+      })
+        .then(async (response) => {
+          const result = await response.json() as {
+            error?: string;
+            data?: RiwayatKoreksiRow[];
+            total?: number;
+            page?: number;
+            totalPages?: number;
+          };
+          if (!response.ok) {
+            throw new Error(result.error || "Gagal memuat riwayat koreksi");
+          }
+          setRiwayatKoreksi(result.data ?? []);
+          setRiwayatTotal(result.total ?? 0);
+          setRiwayatPage(result.page ?? page);
+          setRiwayatTotalPages(result.totalPages ?? 1);
+        })
+        .catch((error) => {
+          setRiwayatError(
+            error instanceof Error ? error.message : "Gagal memuat riwayat koreksi"
+          );
+        })
+        .finally(() => setRiwayatLoading(false));
+    },
+    []
+  );
+
+  // Muat ulang ke halaman 1 saat filter (server-side) berubah, atau saat
+  // pemicu refresh naik (setelah simpan koreksi / pembatalan sukses).
+  React.useEffect(() => {
+    loadRiwayatKoreksi(1, {
+      employeeId: filterRiwayatEmployeeId,
+      tanggal: filterRiwayatTanggal,
+      jenis: filterRiwayatJenis,
+      status: filterRiwayatStatus,
+    });
+  }, [
+    loadRiwayatKoreksi,
+    filterRiwayatEmployeeId,
+    filterRiwayatTanggal,
+    filterRiwayatJenis,
+    filterRiwayatStatus,
+    riwayatRefresh,
+  ]);
+
+  const resetFiltersRiwayat = () => {
+    setFilterRiwayatEmployeeId("");
+    setFilterRiwayatTanggal("");
+    setFilterRiwayatJenis("");
+    setFilterRiwayatStatus("");
+  };
+
+  // Tanggal maksimal untuk filter tanggal = hari ini (zona Asia/Jakarta).
+  const tanggalMaksFilterRiwayat = getCurrentDateInJakarta();
+
+  const goToRiwayatPage = (page: number) => {
+    loadRiwayatKoreksi(page, {
+      employeeId: filterRiwayatEmployeeId,
+      tanggal: filterRiwayatTanggal,
+      jenis: filterRiwayatJenis,
+      status: filterRiwayatStatus,
+    });
+  };
+
+  const bukaKonfirmasiBatalkan = (row: RiwayatKoreksiRow) => {
+    setCancelTarget({
+      id: row.id,
+      label: `${row.employee?.name ?? "Karyawan tidak diketahui"} · ${
+        attendanceDateToJakartaString(row.tanggal)
+      }`,
+    });
+    setCancelAlasan("");
+    setCancelError("");
+  };
+
+  const handleKonfirmasiBatalkan = async () => {
+    if (!cancelTarget) return;
+    const alasan = cancelAlasan.trim();
+    if (!alasan) {
+      setCancelError("Alasan pembatalan wajib diisi");
+      return;
+    }
+    if (alasan.length > 500) {
+      setCancelError("Alasan pembatalan maksimal 500 karakter");
+      return;
+    }
+    setCancelBusy(true);
+    setCancelError("");
+    try {
+      const response = await fetch(
+        `/api/attendance-corrections/${cancelTarget.id}/cancel`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ alasanPembatalan: alasan }),
+        }
+      );
+      const result = await response.json() as { error?: string };
+      if (!response.ok) {
+        throw new Error(result.error || "Gagal membatalkan koreksi");
+      }
+      setCancelTarget(null);
+      setCancelAlasan("");
+      // Muat ulang daftar agar status koreksi terbaru tampil.
+      refreshRiwayatKoreksi();
+    } catch (error) {
+      setCancelError(error instanceof Error ? error.message : "Gagal membatalkan koreksi");
+    } finally {
+      setCancelBusy(false);
+    }
+  };
 
   // Tanggal maksimal input Tanggal Absen = hari ini (zona Asia/Jakarta).
   const tanggalMaksAbsen = getCurrentDateInJakarta();
@@ -1176,6 +1362,61 @@ export function KoreksiAbsensi() {
         </Modal>
       )}
 
+      {cancelTarget && (
+        <Modal onClose={() => !cancelBusy && setCancelTarget(null)}>
+          <div className="space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-rose-100">
+                <Ban className="h-6 w-6 text-rose-600" />
+              </div>
+              <div>
+                <h3 className="text-lg font-extrabold text-slate-900">
+                  Batalkan Koreksi?
+                </h3>
+                <p className="mt-1 text-sm text-slate-500">
+                  {cancelTarget.label}. Data absensi akan dikembalikan ke nilai
+                  sebelum koreksi diterapkan.
+                </p>
+              </div>
+            </div>
+
+            <Field label="Alasan Pembatalan" required hint="Wajib diisi · Maks. 500 karakter">
+              <TextArea
+                rows={3}
+                placeholder="Jelaskan alasan pembatalan koreksi..."
+                value={cancelAlasan}
+                onChange={(e) => setCancelAlasan(e.target.value)}
+              />
+            </Field>
+
+            {cancelError && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+                {cancelError}
+              </div>
+            )}
+
+            <div className="flex flex-col gap-3 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={() => setCancelTarget(null)}
+                disabled={cancelBusy}
+                className="rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Kembali
+              </button>
+              <button
+                type="button"
+                onClick={handleKonfirmasiBatalkan}
+                disabled={cancelBusy || cancelAlasan.trim().length === 0}
+                className="rounded-xl bg-rose-600 px-5 py-2.5 text-sm font-bold text-white shadow-glow transition-colors hover:bg-rose-700 disabled:opacity-50"
+              >
+                {cancelBusy ? "Memproses..." : "Batalkan Koreksi"}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
       <div className="mx-auto max-w-4xl">
         <div className="mb-5 flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4">
           <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600" />
@@ -1285,6 +1526,8 @@ export function KoreksiAbsensi() {
 
                   setShowSuccess(true);
                   resetForm();
+                  // Koreksi baru tersimpan — muat ulang daftar riwayat.
+                  refreshRiwayatKoreksi();
                 } catch (error) {
                   setErrorMessage(error instanceof Error ? error.message : 'Terjadi kesalahan');
                 } finally {
@@ -1455,6 +1698,188 @@ export function KoreksiAbsensi() {
             </form>
           </CardBody>
         </Card>
+
+        {/* ============ Riwayat Koreksi Absensi ============ */}
+        <div className="mt-8">
+          <Card>
+            <CardHeader
+              title="Riwayat Koreksi"
+              subtitle="Daftar koreksi absensi beserta statusnya"
+              icon={History}
+              iconColor="slate"
+            />
+            <CardBody>
+              {/* Filter: seluruhnya diterapkan di server. */}
+              <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <Field label="Karyawan">
+                  <SelectInput
+                    placeholder="Semua karyawan"
+                    value={filterRiwayatEmployeeId}
+                    onChange={(value) => setFilterRiwayatEmployeeId(value)}
+                    options={isLoadingEmployees
+                      ? [{ value: "", label: "Memuat karyawan..." }]
+                      : [
+                          { value: "", label: "Semua karyawan" },
+                          ...employees.map(emp => ({
+                            value: emp.id,
+                            label: `${emp.name} - ${emp.nip}`
+                          }))
+                        ]}
+                    disabled={isLoadingEmployees}
+                  />
+                </Field>
+                <Field label="Tanggal">
+                  <TextInput
+                    icon={CalendarDays}
+                    type="date"
+                    value={filterRiwayatTanggal}
+                    onChange={(e) => setFilterRiwayatTanggal(e.target.value)}
+                    max={tanggalMaksFilterRiwayat}
+                  />
+                </Field>
+                <Field label="Jenis">
+                  <SelectInput
+                    placeholder="Semua jenis"
+                    value={filterRiwayatJenis}
+                    onChange={(value) => setFilterRiwayatJenis(value)}
+                    options={[
+                      { value: "", label: "Semua jenis" },
+                      ...Object.entries(JENIS_KOREKSI_LABELS).map(([value, label]) => ({
+                        value,
+                        label,
+                      })),
+                    ]}
+                  />
+                </Field>
+                <Field label="Status">
+                  <SelectInput
+                    placeholder="Semua status"
+                    value={filterRiwayatStatus}
+                    onChange={(value) => setFilterRiwayatStatus(value)}
+                    options={[
+                      { value: "", label: "Semua status" },
+                      { value: "pending", label: "Menunggu" },
+                      { value: "approved", label: "Disetujui" },
+                      { value: "rejected", label: "Ditolak" },
+                      { value: "dibatalkan", label: "Dibatalkan" },
+                    ]}
+                  />
+                </Field>
+              </div>
+
+              {riwayatError && (
+                <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+                  {riwayatError}
+                </div>
+              )}
+
+              {riwayatLoading ? (
+                <div className="py-10 text-center text-sm text-slate-500">
+                  Memuat riwayat koreksi...
+                </div>
+              ) : riwayatKoreksi.length === 0 ? (
+                <div className="py-10 text-center text-sm text-slate-500">
+                  {filterRiwayatEmployeeId || filterRiwayatTanggal || filterRiwayatJenis || filterRiwayatStatus
+                    ? "Tidak ada koreksi yang cocok dengan filter"
+                    : "Belum ada koreksi absensi"}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {riwayatKoreksi.map((row) => (
+                    <div
+                      key={row.id}
+                      className="rounded-xl border border-slate-200 bg-white p-4"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-slate-900">
+                            {row.employee?.name ?? "Karyawan tidak diketahui"}
+                            {row.employee?.nip && (
+                              <span className="ml-2 font-medium text-slate-500">
+                                NIP {row.employee.nip}
+                              </span>
+                            )}
+                          </p>
+                          <p className="mt-0.5 text-xs text-slate-500">
+                            {attendanceDateToJakartaString(row.tanggal)} ·{" "}
+                            {JENIS_KOREKSI_LABELS[row.jenisKoreksi] ?? row.jenisKoreksi}
+                          </p>
+                        </div>
+                        <StatusBadge status={row.status as StatusType} />
+                      </div>
+
+                      {row.deskripsi && (
+                        <p className="mt-2 text-xs text-slate-600">
+                          <span className="font-semibold text-slate-700">Alasan: </span>
+                          {row.deskripsi}
+                        </p>
+                      )}
+                      {row.status === "dibatalkan" && row.alasanPembatalan && (
+                        <p className="mt-1 text-xs text-slate-500">
+                          <span className="font-semibold text-slate-600">
+                            Dibatalkan:{" "}
+                          </span>
+                          {row.alasanPembatalan}
+                          {row.dibatalkanPada && ` pada ${formatTimeInJakarta(row.dibatalkanPada)}`}
+                        </p>
+                      )}
+
+                      {row.status === "approved" && (
+                        <div className="mt-3 flex justify-end">
+                          <OutlineActionButton
+                            tone="red"
+                            icon={Ban}
+                            onClick={() => bukaKonfirmasiBatalkan(row)}
+                          >
+                            Batalkan
+                          </OutlineActionButton>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Paginasi */}
+              {riwayatTotalPages > 1 && !riwayatLoading && (
+                <div className="mt-4 flex items-center justify-between">
+                  <p className="text-xs text-slate-500">
+                    Hal. {riwayatPage} dari {riwayatTotalPages} · {riwayatTotal} koreksi
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => goToRiwayatPage(riwayatPage - 1)}
+                      disabled={riwayatPage <= 1}
+                      className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-50 disabled:opacity-40"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => goToRiwayatPage(riwayatPage + 1)}
+                      disabled={riwayatPage >= riwayatTotalPages}
+                      className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-50 disabled:opacity-40"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {(filterRiwayatEmployeeId ||
+                filterRiwayatTanggal ||
+                filterRiwayatJenis ||
+                filterRiwayatStatus) && (
+                <div className="mt-4 flex justify-end">
+                  <OutlineActionButton tone="blue" icon={Filter} onClick={resetFiltersRiwayat}>
+                    Reset Filter
+                  </OutlineActionButton>
+                </div>
+              )}
+            </CardBody>
+          </Card>
+        </div>
       </div>
     </div>
   );
