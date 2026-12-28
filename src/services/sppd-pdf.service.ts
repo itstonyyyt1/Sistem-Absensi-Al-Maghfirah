@@ -256,6 +256,16 @@ export async function downloadSppdPdf(data: SppdPdfData, filename?: string): Pro
 }
 
 /**
+ * Buka PDF surat SPPD di tab browser baru — pola yang sama dengan
+ * "Ekspor PDF" di halaman laporan (`pdfMake.createPdf(doc).open()`).
+ */
+export async function openSppdPdf(data: SppdPdfData): Promise<void> {
+  const [pdfMake, kopImage] = await Promise.all([loadPdfMake(), loadKopImage()]);
+  const doc = buildSppdDocDefinition(data, kopImage);
+  pdfMake.createPdf(doc).open();
+}
+
+/**
  * Buat Blob PDF surat SPPD tanpa mengunduh — untuk pratinjau inline
  * (iframe blob: di layar daftar perintah). Di build browser, hasil
  * `pdf.getBlob()` berupa Blob; `new Blob(...)` hanyalah pelindung

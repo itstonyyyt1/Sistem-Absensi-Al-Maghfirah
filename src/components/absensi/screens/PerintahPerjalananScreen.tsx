@@ -14,7 +14,6 @@ import {
   Users,
   Wallet,
   FileText,
-  Eye,
   Ban,
   ChevronLeft,
   ChevronRight,
@@ -612,100 +611,6 @@ function BatalkanPerintahDialog({
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
- * Dialog pratinjau surat (lihat tanpa unduh)
- * ───────────────────────────────────────────────────────────────────────── */
-
-function LihatSuratDialog({
-  perintah,
-  onClose,
-}: {
-  perintah: PerintahPerjalananDinas;
-  onClose: () => void;
-}) {
-  const [blobUrl, setBlobUrl] = React.useState<string | null>(null);
-  const [error, setError] = React.useState<string | null>(null);
-
-  // Buat PDF di browser (pdfmake), tampilkan lewat iframe blob: — pola yang
-  // sama dengan "Lihat lampiran" di halaman pengajuan, tanpa mengunduh.
-  React.useEffect(() => {
-    let disposed = false;
-    let objectUrl: string | null = null;
-    import("@/services/sppd-pdf.service")
-      .then(async ({ mapFromPerintah, getSppdPdfBlob }) => {
-        const blob = await getSppdPdfBlob(mapFromPerintah(perintah));
-        objectUrl = URL.createObjectURL(blob);
-        if (!disposed) setBlobUrl(objectUrl);
-      })
-      .catch((e) => {
-        if (!disposed)
-          setError(
-            e instanceof Error ? e.message : "Gagal menampilkan pratinjau surat"
-          );
-      });
-    return () => {
-      disposed = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [perintah]);
-
-  return (
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4">
-      <div
-        className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm"
-        onClick={onClose}
-      />
-      <div className="relative z-10 flex h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-card">
-        <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-100">
-              <FileText className="h-5 w-5 text-blue-600" />
-            </div>
-            <div className="min-w-0">
-              <p className="truncate text-sm font-extrabold text-slate-800">
-                Surat SPPD {perintah.nomorSurat}
-              </p>
-              <p className="truncate text-xs text-slate-400">
-                {perintah.keperluan} — {tanggalRingkas(perintah.tanggalMulai, perintah.tanggalSelesai)}
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600"
-            title="Tutup pratinjau"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-        <div className="flex-1 bg-slate-100">
-          {error ? (
-            <div className="flex h-full items-center justify-center p-4">
-              <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700">
-                <CircleAlert className="h-4 w-4" />
-                {error}
-              </div>
-            </div>
-          ) : blobUrl ? (
-            <iframe
-              src={blobUrl}
-              title={`Pratinjau Surat SPPD ${perintah.nomorSurat}`}
-              className="h-full w-full border-0"
-            />
-          ) : (
-            <div className="flex h-full items-center justify-center">
-              <Loader2 className="h-6 w-6 animate-spin text-blue-600" />
-              <span className="ml-2.5 text-sm font-medium text-slate-500">
-                Menyusun pratinjau PDF...
-              </span>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ─────────────────────────────────────────────────────────────────────────
  * Daftar perintah
  * ───────────────────────────────────────────────────────────────────────── */
 
@@ -719,30 +624,29 @@ function PerintahPerjalananList({ refreshKey }: { refreshKey: number }) {
   const [error, setError] = React.useState<string | null>(null);
   const [cancelTarget, setCancelTarget] =
     React.useState<PerintahPerjalananDinas | null>(null);
-  const [previewTarget, setPreviewTarget] =
-    React.useState<PerintahPerjalananDinas | null>(null);
-  const [downloadingId, setDownloadingId] =
+  const [exportingId, setExportingId] =
     React.useState<string | null>(null);
   const { toast } = useToast();
 
-  // Unduh surat SPPD secara eksplisit (bukan otomatis) oleh admin.
-  const handleDownload = React.useCallback(
+  // Ekspor PDF surat SPPD — membuka PDF di tab browser baru (pola sama
+  // dengan "Ekspor PDF" di halaman laporan).
+  const handleExportPdf = React.useCallback(
     async (perintah: PerintahPerjalananDinas) => {
-      setDownloadingId(perintah.id);
+      setExportingId(perintah.id);
       try {
-        const { mapFromPerintah, downloadSppdPdf } = await import(
+        const { mapFromPerintah, openSppdPdf } = await import(
           "@/services/sppd-pdf.service"
         );
-        await downloadSppdPdf(mapFromPerintah(perintah));
+        await openSppdPdf(mapFromPerintah(perintah));
       } catch (e) {
         toast({
-          title: "Gagal mengunduh surat",
+          title: "Gagal mengekspor surat",
           description:
             e instanceof Error ? e.message : "Gagal membuat surat SPPD",
           variant: "destructive",
         });
       } finally {
-        setDownloadingId(null);
+        setExportingId(null);
       }
     },
     [toast]
@@ -907,23 +811,15 @@ function PerintahPerjalananList({ refreshKey }: { refreshKey: number }) {
                     <td className="whitespace-nowrap px-4 py-3">
                       <div className="flex items-center justify-end gap-2">
                         <OutlineActionButton
-                          icon={Eye}
-                          tone="green"
-                          onClick={() => setPreviewTarget(p)}
-                          title="Lihat surat perintah SPPD tanpa mengunduh"
-                        >
-                          Lihat Surat
-                        </OutlineActionButton>
-                        <OutlineActionButton
                           icon={Download}
-                          tone="blue"
-                          onClick={() => handleDownload(p)}
-                          disabled={downloadingId === p.id}
-                          title="Unduh surat perintah SPPD (PDF)"
+                          tone="red"
+                          onClick={() => handleExportPdf(p)}
+                          disabled={exportingId === p.id}
+                          title="Ekspor surat perintah SPPD (PDF) — membuka tab baru"
                         >
-                          {downloadingId === p.id
-                            ? "Mengunduh..."
-                            : "Unduh Surat"}
+                          {exportingId === p.id
+                            ? "Mengekspor..."
+                            : "Ekspor PDF"}
                         </OutlineActionButton>
                         {p.status === "aktif" && (
                           <OutlineActionButton
@@ -983,13 +879,6 @@ function PerintahPerjalananList({ refreshKey }: { refreshKey: number }) {
             setCancelTarget(null);
             load(page, statusFilter);
           }}
-        />
-      )}
-
-      {previewTarget && (
-        <LihatSuratDialog
-          perintah={previewTarget}
-          onClose={() => setPreviewTarget(null)}
         />
       )}
     </Card>
