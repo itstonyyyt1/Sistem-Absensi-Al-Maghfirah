@@ -53,6 +53,7 @@ interface LeaveStats {
     sakit: number;
     cuti: number;
   };
+  perintahDinasCount: number;
 }
 
 interface MonitoringStats {
@@ -116,7 +117,7 @@ export function DashboardAdmin({
     sakit: number;
     cuti: number;
     tepatWaktu: number;
-    pendingPerjalananDinas: number;
+    perintahPerjalananDinas: number;
   }>({
     totalKaryawan: 0,
     hadir: 0,
@@ -126,7 +127,7 @@ export function DashboardAdmin({
     sakit: 0,
     cuti: 0,
     tepatWaktu: 0,
-    pendingPerjalananDinas: 0,
+    perintahPerjalananDinas: 0,
   });
   const [leaveStats, setLeaveStats] = React.useState<LeaveStats | null>(null);
   const [pendingPengajuan, setPendingPengajuan] = React.useState<PengajuanRow[]>([]);
@@ -193,7 +194,7 @@ export function DashboardAdmin({
           sakit: stats.sakit || 0,
           cuti: stats.cuti || 0,
           tepatWaktu: stats.tepatWaktu || 0,
-          pendingPerjalananDinas: 0, // Diupdate terpisah saat data pengajuan dimuat
+          perintahPerjalananDinas: 0, // Diupdate dari leave-stats
         });
 
         // Set list of absent employees
@@ -235,20 +236,11 @@ export function DashboardAdmin({
 
         if (leaveResponse.ok) {
           const leaveData = await leaveResponse.json() as { data: LeaveStats };
-          setLeaveStats(leaveData.data ?? null);
-        }
-
-        // Fetch pending perjalanan dinas count
-        const perjalananResponse = await fetch('/api/admin/perjalanan-dinas?status=pending&limit=1', {
-          method: 'GET',
-          credentials: 'include',
-        });
-
-        if (perjalananResponse.ok) {
-          const perjalananData = await perjalananResponse.json() as { total: number };
-          setKpiStats(prev => ({ ...prev, pendingPerjalananDinas: perjalananData.total || 0 }));
-        } else {
-          console.error('Error fetching pending perjalanan dinas count');
+          const stats = leaveData.data;
+          setLeaveStats(stats ?? null);
+          if (stats) {
+            setKpiStats(prev => ({ ...prev, perintahPerjalananDinas: stats.perintahDinasCount || 0 }));
+          }
         }
 
         // Fetch latest pengajuan (pengajuan terbaru, semua status - sesuai halaman Persetujuan Pengajuan)
@@ -369,7 +361,7 @@ export function DashboardAdmin({
               <KpiCard label="Pengajuan Cuti" value={leaveStats.byJenis.cuti} icon={Umbrella} tone="blue" />
             </>
           )}
-          <KpiCard label="Pengajuan Perjalanan Dinas" value={kpiStats.pendingPerjalananDinas} icon={Briefcase} tone="violet" />
+          <KpiCard label="Perintah Perjalanan Dinas" value={kpiStats.perintahPerjalananDinas} icon={Briefcase} tone="violet" />
         </div>
       </div>
 

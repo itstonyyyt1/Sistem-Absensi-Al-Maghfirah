@@ -1,5 +1,5 @@
 import { getDb } from '@/lib/db';
-import { hashPassword } from '@/lib/auth';
+import { hashPassword, destroyAllUserSessions } from '@/lib/auth';
 import { randomUUID } from 'crypto';
 import {
   CreateEmployeeInput,
@@ -430,4 +430,7 @@ export async function resetEmployeePassword(id: string, newPassword: string): Pr
     where: { id },
     data: { passwordHash },
   });
+
+  // Force logout everywhere so old sessions can't outlive the old password
+  await destroyAllUserSessions(id);
 }

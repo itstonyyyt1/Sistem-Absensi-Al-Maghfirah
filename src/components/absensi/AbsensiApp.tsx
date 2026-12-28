@@ -68,6 +68,8 @@ async function checkSession(): Promise<{
   role?: Role;
   user?: User;
   sessionInfo?: SessionInfo;
+  /** true when the check itself failed (network/server), not the session */
+  transient?: boolean;
 }> {
   try {
     const response = await fetch("/api/auth/me", {
@@ -99,9 +101,9 @@ async function checkSession(): Promise<{
         sessionInfo: data.sessionInfo,
       };
     }
-    return { isLoggedIn: false };
+    return { isLoggedIn: false, transient: response.status !== 401 };
   } catch (error) {
-    return { isLoggedIn: false };
+    return { isLoggedIn: false, transient: true };
   }
 }
 
@@ -249,17 +251,17 @@ export default function AbsensiApp() {
     }
 
     // Set editing IDs BEFORE navigating to ensure data is available when the edit form renders
-    if (extras?.employeeId && s === "edit-data-karyawan") {
-      setEditingEmployeeId(extras.employeeId);
+    if (s === "edit-data-karyawan") {
+      setEditingEmployeeId(extras?.employeeId ?? null);
     }
-    if (extras?.scheduleId && s === "edit-jadwal-kerja-custom") {
-      setEditingScheduleId(extras.scheduleId);
+    if (s === "edit-jadwal-kerja-custom") {
+      setEditingScheduleId(extras?.scheduleId ?? null);
     }
-    if (extras?.holidayId && s === "edit-hari-libur") {
-      setEditingHolidayId(extras.holidayId);
+    if (s === "edit-hari-libur") {
+      setEditingHolidayId(extras?.holidayId ?? null);
     }
-    if (extras?.quizId && s === "edit-pertanyaan") {
-      setEditingQuizId(extras.quizId);
+    if (s === "edit-pertanyaan") {
+      setEditingQuizId(extras?.quizId ?? null);
     }
 
     // Tambah entry history dengan URL yang sama (URL bar tetap "/" — tidak
@@ -380,7 +382,7 @@ export default function AbsensiApp() {
 
     const heartbeatInterval = setInterval(() => {
       checkSession().then((session) => {
-        if (!session.isLoggedIn) {
+        if (!session.isLoggedIn && !session.transient) {
           // Session expired
           setIsLoggedIn(false);
           setRole("karyawan");
@@ -566,6 +568,7 @@ function ScreenRenderer({
         <DataKaryawanForm
           mode="edit"
           employeeId={editingEmployeeId || undefined}
+          onNavigate={onNavigate}
         />
       );
     case "tambah-jabatan":

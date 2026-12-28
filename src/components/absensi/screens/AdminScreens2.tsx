@@ -363,7 +363,7 @@ export function DataKaryawanList({ onNavigate }: { onNavigate?: (s: ScreenId, ex
                             <div className="flex items-center gap-2.5">
                               <div
                                 className={cn(
-                                  "flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br text-white",
+                                  "flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br text-white",
                                   k.avatarColor || "from-slate-500 to-gray-600",
                                 )}
                               >
@@ -659,6 +659,32 @@ export function DataKaryawanForm({ mode, employeeId, onNavigate }: { mode: "tamb
       onNavigate?.("data-karyawan");
     }
   };
+
+  // Placeholder: halaman Edit Data Karyawan dibuka tanpa memilih data mana
+  // yang ingin diedit (mis. langsung dari menu sidebar).
+  if (isEdit && !employeeId) {
+    return (
+      <div className="space-y-6">
+        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-blue-100">
+            <PencilLine className="h-8 w-8 text-blue-600" />
+          </div>
+          <h3 className="mt-4 text-lg font-extrabold text-slate-900">
+            Pilih Karyawan untuk Diedit
+          </h3>
+          <p className="mt-1 text-sm text-slate-500">
+            Silakan pilih karyawan dari daftar terlebih dahulu melalui halaman Lihat Data Karyawan.
+          </p>
+          <button
+            onClick={() => onNavigate?.("data-karyawan")}
+            className="mt-5 inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-blue-700"
+          >
+            Ke Daftar Karyawan
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

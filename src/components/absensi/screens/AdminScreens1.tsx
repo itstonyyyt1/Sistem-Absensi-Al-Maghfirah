@@ -24,6 +24,7 @@ import {
   AlertTriangle,
   ExternalLink,
   History,
+  Trash2,
 } from "lucide-react";
 import {
   Card,
@@ -76,7 +77,7 @@ function getJabatanLabel(jabatan: string): string {
 export function MonitoringAbsensi() {
   const [monitoringData, setMonitoringData] = React.useState<MonitoringData[]>([]);
   const [loading, setLoading] = React.useState(true);
-  const [selectedDate, setSelectedDate] = React.useState(new Date().toISOString().split('T')[0]);
+  const [selectedDate, setSelectedDate] = React.useState(() => getCurrentDateInJakarta());
   const [statusFilter, setStatusFilter] = React.useState<string>('all');
   const [error, setError] = React.useState<string | null>(null);
 
@@ -285,6 +286,7 @@ export function PersetujuanPengajuan() {
   const [showApprove, setShowApprove] = React.useState(false);
   const [showReject, setShowReject] = React.useState(false);
   const [showCancel, setShowCancel] = React.useState(false);
+  const [showDelete, setShowDelete] = React.useState(false);
   const [rejectNote, setRejectNote] = React.useState("");
   const [cancelReason, setCancelReason] = React.useState("");
   const [actionLoading, setActionLoading] = React.useState(false);
@@ -489,6 +491,38 @@ export function PersetujuanPengajuan() {
     }
   };
 
+  // Hapus pengajuan (soft delete) — hanya untuk pengajuan pending non-SPPD (cuti/izin/sakit).
+  // SPPD disimpan di tabel terpisah sehingga endpoint ini memang tidak bisa menghapusnya.
+  const handleDelete = async () => {
+    if (!selectedId || !selected) return;
+    setActionLoading(true);
+    setError(null);
+    try {
+      const response = await fetch(
+        `/api/admin/leave-requests/${selectedId}`,
+        {
+          method: "DELETE",
+          credentials: 'include',
+        },
+      );
+      if (!response.ok) {
+        const err = await response.json() as { error?: string };
+        throw new Error(err.error || "Gagal menghapus pengajuan");
+      }
+      setShowDelete(false);
+      // Hapus dari daftar lokal tanpa menunggu refresh
+      setRequests(prev => prev.filter(r => r.id !== selectedId));
+      setTotal(t => Math.max(0, t - 1));
+      setSelectedId(null);
+      // Ambil ulang data terbaru dari server
+      setRefreshTick(t => t + 1);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   const formatDate = (dateString: string | Date) => {
     return new Date(dateString).toLocaleDateString("id-ID", {
       day: "2-digit",
@@ -680,6 +714,40 @@ export function PersetujuanPengajuan() {
                 className="flex-1 rounded-xl bg-amber-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-amber-700 disabled:opacity-50"
               >
                 {actionLoading ? "Memproses..." : "Ya, Batalkan Persetujuan"}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {showDelete && selected && (
+        <Modal onClose={() => setShowDelete(false)}>
+          <div className="text-center">
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-rose-100">
+              <Trash2 className="h-9 w-9 text-rose-600" />
+            </div>
+            <h3 className="mt-4 text-xl font-extrabold text-slate-900">
+              Hapus Pengajuan {selected.jenis === "cuti" ? "Cuti" : selected.jenis === "izin" ? "Izin" : "Sakit"}?
+            </h3>
+            <p className="mt-1 text-sm text-slate-500">
+              Anda akan menghapus pengajuan {selected.jenis} oleh{" "}
+              <b className="text-slate-700">{selected.employee?.name || "..."}</b>.
+              Data yang dihapus tidak dapat dikembalikan.
+            </p>
+            <div className="mt-5 flex gap-2">
+              <button
+                onClick={() => setShowDelete(false)}
+                disabled={actionLoading}
+                className="flex-1 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-600 disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                onClick={handleDelete}
+                disabled={actionLoading}
+                className="flex-1 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {actionLoading ? "Memproses..." : "Ya, Hapus"}
               </button>
             </div>
           </div>
@@ -922,6 +990,17 @@ export function PersetujuanPengajuan() {
                       className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
                     >
                       <Check className="h-4 w-4" /> Setujui
+                    </button>
+                  </div>
+                )}
+                {selected.status === "pending" && !isTravel && (
+                  <div className="flex gap-2 pt-1">
+                    <button
+                      onClick={() => setShowDelete(true)}
+                      disabled={actionLoading}
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                    >
+                      <Trash2 className="h-4 w-4" /> Hapus Pengajuan
                     </button>
                   </div>
                 )}

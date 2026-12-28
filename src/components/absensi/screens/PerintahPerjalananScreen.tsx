@@ -20,6 +20,7 @@ import {
   ChevronRight,
   Loader2,
   CircleAlert,
+  Download,
 } from "lucide-react";
 import {
   Card,
@@ -183,7 +184,7 @@ function PerintahPerjalananForm({ onCreated }: { onCreated: () => void }) {
     try {
       // Server melakukan `new Date(v)` — kirim ISO string (sama dengan Pola
       // PengajuanScreen: new Date(value).toISOString())
-      const result = await perintahPerjalananDinasApi.create({
+      await perintahPerjalananDinasApi.create({
         keperluan: keperluan.trim(),
         angkutan: angkutan as AngkutanSppd,
         tempatBerangkat: tempatBerangkat.trim(),
@@ -210,17 +211,6 @@ function PerintahPerjalananForm({ onCreated }: { onCreated: () => void }) {
         title: "Berhasil",
         description: "Perintah perjalanan dinas berhasil dibuat.",
       });
-      // Auto-unduh surat (gagal-nya bukan error submit: perintah sudah tersimpan)
-      try {
-        const { mapFromPerintah, downloadSppdPdf } = await import('@/services/sppd-pdf.service');
-        await downloadSppdPdf(mapFromPerintah(result.data));
-      } catch {
-        toast({
-          title: "Perintah tersimpan",
-          description: "Perintah tersimpan, tetapi surat gagal dibuat — silakan lihat suratnya di daftar perintah",
-          variant: "destructive",
-        });
-      }
       onCreated();
     } catch (error) {
       // Respons error server selalu bentuk { error: string }
@@ -393,7 +383,7 @@ function PerintahPerjalananForm({ onCreated }: { onCreated: () => void }) {
                   setTempatBerangkat(e.target.value);
                   setFieldErrors((p) => ({ ...p, tempatBerangkat: "" }));
                 }}
-                placeholder="Contoh: Surabaya, Jawa Timur"
+                placeholder="Contoh: Jakarta"
                 required
               />
               {err("tempatBerangkat")}
@@ -406,7 +396,7 @@ function PerintahPerjalananForm({ onCreated }: { onCreated: () => void }) {
                   setTujuan(e.target.value);
                   setFieldErrors((p) => ({ ...p, tujuan: "" }));
                 }}
-                placeholder="Contoh: Jakarta, D.K. Jakarta"
+                placeholder="Contoh: Surabaya"
                 required
               />
               {err("tujuan")}
@@ -458,7 +448,7 @@ function PerintahPerjalananForm({ onCreated }: { onCreated: () => void }) {
               value={
                 jangkaWaktu !== null
                   ? `${jangkaWaktu} hari`
-                  : "— (isi tanggal mulai & selesai)"
+                  : "Isi Tanggal Mulai & Selesai Terlebih Dahulu"
               }
             />
           </Field>
@@ -472,7 +462,7 @@ function PerintahPerjalananForm({ onCreated }: { onCreated: () => void }) {
                 setPembebananAnggaran(e.target.value);
                 setFieldErrors((p) => ({ ...p, pembebananAnggaran: "" }));
               }}
-              placeholder="Contoh: DIPA 01.Al-Maghfirah/2.22/..."
+              placeholder="Isi Anggaran yang di gunakan"
               required
             />
             {err("pembebananAnggaran")}
@@ -731,6 +721,32 @@ function PerintahPerjalananList({ refreshKey }: { refreshKey: number }) {
     React.useState<PerintahPerjalananDinas | null>(null);
   const [previewTarget, setPreviewTarget] =
     React.useState<PerintahPerjalananDinas | null>(null);
+  const [downloadingId, setDownloadingId] =
+    React.useState<string | null>(null);
+  const { toast } = useToast();
+
+  // Unduh surat SPPD secara eksplisit (bukan otomatis) oleh admin.
+  const handleDownload = React.useCallback(
+    async (perintah: PerintahPerjalananDinas) => {
+      setDownloadingId(perintah.id);
+      try {
+        const { mapFromPerintah, downloadSppdPdf } = await import(
+          "@/services/sppd-pdf.service"
+        );
+        await downloadSppdPdf(mapFromPerintah(perintah));
+      } catch (e) {
+        toast({
+          title: "Gagal mengunduh surat",
+          description:
+            e instanceof Error ? e.message : "Gagal membuat surat SPPD",
+          variant: "destructive",
+        });
+      } finally {
+        setDownloadingId(null);
+      }
+    },
+    [toast]
+  );
 
   const load = React.useCallback(
     async (nextPage: number, status: string) => {
@@ -897,6 +913,17 @@ function PerintahPerjalananList({ refreshKey }: { refreshKey: number }) {
                           title="Lihat surat perintah SPPD tanpa mengunduh"
                         >
                           Lihat Surat
+                        </OutlineActionButton>
+                        <OutlineActionButton
+                          icon={Download}
+                          tone="blue"
+                          onClick={() => handleDownload(p)}
+                          disabled={downloadingId === p.id}
+                          title="Unduh surat perintah SPPD (PDF)"
+                        >
+                          {downloadingId === p.id
+                            ? "Mengunduh..."
+                            : "Unduh Surat"}
                         </OutlineActionButton>
                         {p.status === "aktif" && (
                           <OutlineActionButton

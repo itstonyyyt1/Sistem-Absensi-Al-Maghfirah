@@ -180,7 +180,7 @@ export async function DELETE(request: NextRequest) {
       );
     }
 
-    await deleteLeaveRequest(id, authResult.user!.id);
+    await deleteLeaveRequest(id, null);
 
     return NextResponse.json({
       message: 'Pengajuan cuti berhasil dihapus',

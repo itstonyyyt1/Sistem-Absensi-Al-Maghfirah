@@ -490,24 +490,26 @@ export async function cancelPerjalananDinasApproval(
 
 /**
  * Delete (soft delete) a travel request
- * Only the creator may delete, and only while pending
+ * Admin can delete any status; Karyawan only pending.
  */
-export async function deletePerjalananDinas(id: string, employeeId: string): Promise<void> {
+export async function deletePerjalananDinas(id: string, employeeId: string | null): Promise<void> {
   const db = getDb();
   const request = await db.perjalanan_dinas_requests.findUnique({
-    where: { id },
+    where: { id, deletedAt: null },
   });
 
   if (!request) {
     throw new Error('Pengajuan perjalanan dinas tidak ditemukan');
   }
 
-  if (request.employeeId !== employeeId) {
-    throw new Error('Anda tidak memiliki izin untuk menghapus pengajuan ini');
-  }
-
-  if (request.status !== 'pending') {
-    throw new Error('Hanya pengajuan dalam status pending yang dapat dihapus');
+  // If employeeId is provided, check ownership and status
+  if (employeeId !== null) {
+    if (request.employeeId !== employeeId) {
+      throw new Error('Anda tidak memiliki izin untuk menghapus pengajuan ini');
+    }
+    if (request.status !== 'pending') {
+      throw new Error('Hanya pengajuan dalam status pending yang dapat dihapus');
+    }
   }
 
   await db.perjalanan_dinas_requests.update({

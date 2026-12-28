@@ -352,7 +352,7 @@ export async function processCheckOut(
       },
     });
   } else {
-    quiz = await db.$queryRaw`SELECT id, pertanyaan, opsiA, opsiB, opsiC, opsiD, status, pembahasan FROM quizzes WHERE status = 'aktif' AND deletedAt IS NULL ORDER BY RANDOM() LIMIT 1`;
+    quiz = await db.$queryRaw`SELECT id, pertanyaan, "opsiA", "opsiB", "opsiC", "opsiD", status, pembahasan FROM quizzes WHERE status = 'aktif' AND "deletedAt" IS NULL ORDER BY RANDOM() LIMIT 1`;
     quiz = quiz[0] ?? null;
   }
 
@@ -527,7 +527,7 @@ export async function processCheckOutLembur(
   }
 
   if (!quiz) {
-    const randomQuizRow: unknown[] = await db.$queryRaw`SELECT id, pertanyaan, opsiA, opsiB, opsiC, opsiD, status, pembahasan, kunci FROM quizzes WHERE status = 'aktif' AND deletedAt IS NULL ORDER BY RANDOM() LIMIT 1`;
+    const randomQuizRow: unknown[] = await db.$queryRaw`SELECT id, pertanyaan, "opsiA", "opsiB", "opsiC", "opsiD", status, pembahasan, kunci FROM quizzes WHERE status = 'aktif' AND "deletedAt" IS NULL ORDER BY RANDOM() LIMIT 1`;
     quizForVerification = randomQuizRow[0] ?? null;
     if (quizForVerification) {
       quiz = await db.quizzes.findUnique({

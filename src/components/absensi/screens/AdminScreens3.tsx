@@ -407,7 +407,7 @@ export function HariLiburForm({
   const [showSuccess, setShowSuccess] = React.useState(false);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const isEdit = mode === "edit" && holidayId;
+  const isEdit = mode === "edit" && !!holidayId;
 
   // Form state
   const [nama, setNama] = React.useState("");
@@ -485,6 +485,32 @@ export function HariLiburForm({
       setLoading(false);
     }
   };
+
+  // Placeholder: halaman Edit Hari Libur dibuka tanpa memilih data mana yang
+  // ingin diedit (mis. langsung dari menu sidebar).
+  if (mode === "edit" && !holidayId) {
+    return (
+      <div className="space-y-6">
+        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-blue-100">
+            <PencilLine className="h-8 w-8 text-blue-600" />
+          </div>
+          <h3 className="mt-4 text-lg font-extrabold text-slate-900">
+            Pilih Hari Libur untuk Diedit
+          </h3>
+          <p className="mt-1 text-sm text-slate-500">
+            Silakan pilih hari libur dari daftar terlebih dahulu melalui halaman Daftar Hari Libur.
+          </p>
+          <button
+            onClick={() => onNavigate?.("manajemen-hari-libur")}
+            className="mt-5 inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-blue-700"
+          >
+            Ke Daftar Hari Libur
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -1875,6 +1901,32 @@ export function JadwalKerjaForm({
   const handleHariClick = (hariIndex: number) => {
     handleHariChange(hariIndex);
   };
+
+  // Placeholder: halaman Edit Jadwal Kerja Custom dibuka tanpa memilih data
+  // mana yang ingin diedit (mis. langsung dari menu sidebar).
+  if (mode === "edit" && !scheduleId) {
+    return (
+      <div className="space-y-6">
+        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-blue-100">
+            <PencilLine className="h-8 w-8 text-blue-600" />
+          </div>
+          <h3 className="mt-4 text-lg font-extrabold text-slate-900">
+            Pilih Jadwal untuk Diedit
+          </h3>
+          <p className="mt-1 text-sm text-slate-500">
+            Silakan pilih jadwal kerja dari daftar terlebih dahulu melalui halaman Daftar Jadwal Kerja Custom.
+          </p>
+          <button
+            onClick={() => onNavigate?.("daftar-jadwal-kerja-custom")}
+            className="mt-5 inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-blue-700"
+          >
+            Ke Daftar Jadwal Kerja
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

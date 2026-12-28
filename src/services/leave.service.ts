@@ -165,10 +165,10 @@ async function fetchUnifiedRequestPage(options: {
 
   // A jenis filter selects exactly one table; otherwise both are queried.
   const includeLeave = !jenis || jenis === 'izin' || jenis === 'sakit' || jenis === 'cuti';
-  const includeTravel =
-    jenis === undefined ||
-    jenis === 'perjalanan-dinas' ||
-    (jenis !== 'izin' && jenis !== 'sakit' && jenis !== 'cuti');
+  // "Pengajuan Perjalanan Dinas" (travel requests from employees) is legacy/removed from dashboard.
+  // We only include it if explicitly requested by jenis, or if we still want it in history.
+  // The user said it is no longer needed on the dashboard.
+  const includeTravel = jenis === 'perjalanan-dinas';
 
   const extra: Record<string, any> = {};
   if (employeeId) extra.employeeId = employeeId;
@@ -918,30 +918,35 @@ export async function updateLeaveRequestStatus(
 
 /**
  * Delete (soft delete) a leave request
- * Only pending requests can be deleted
+ * Only pending, not-yet-deleted requests can be deleted.
+ * SPPD (perjalanan dinas) live in a separate table (perjalanan_dinas) and are
+ * therefore never reachable through this function / the admin leave-requests
+ * delete endpoint — deleting a travel id fails with "tidak ditemukan".
  */
-export async function deleteLeaveRequest(id: string, employeeId: string): Promise<void> {
+export async function deleteLeaveRequest(id: string, employeeId: string | null): Promise<void> {
   const db = getDb();
   const leaveRequest = await db.leave_requests.findUnique({
-    where: { id },
+    where: { id, deletedAt: null },
   });
 
   if (!leaveRequest) {
-    throw new Error('Pengajuan cuti tidak ditemukan');
+    throw new Error('Pengajuan cuti tidak ditemukan atau sudah dihapus');
   }
 
-  // Only creator can delete
-  if (leaveRequest.employeeId !== employeeId) {
+  // Only creator can delete; null = admin (role already checked by the route)
+  if (employeeId !== null && leaveRequest.employeeId !== employeeId) {
     throw new Error('Anda tidak memiliki izin untuk menghapus pengajuan ini');
   }
 
-  // Only pending requests can be deleted
+  // Only pending requests can be deleted to maintain data integrity.
+  // Approved, Rejected, or Cancelled requests must stay in the record or be
+  // processed through the proper cancellation flow before deletion.
   if (leaveRequest.status !== 'pending') {
-    throw new Error('Hanya pengajuan dalam status pending yang dapat dihapus');
+    throw new Error('Hanya pengajuan dalam status pending yang dapat dihapus. Untuk pengajuan yang sudah disetujui, silakan batalkan persetujuan terlebih dahulu.');
   }
 
-  await db.leave_requests.update({
-    where: { id },
+  await db.leave_requests.updateMany({
+    where: { id, deletedAt: null, status: 'pending' },
     data: {
       deletedAt: new Date(),
     },
@@ -1019,6 +1024,16 @@ export async function cancelLeaveRequestApproval(
   // attendance rows + audit log — either all succeed or nothing changes.
   let clearedAttendanceCount = 0;
   const updatedRequest = await db.$transaction(async (tx) => {
+    // Atomic guard: only one concurrent cancellation may pass, so the
+    // balance below cannot be restored twice.
+    const claimed = await tx.leave_requests.updateMany({
+      where: { id, status: 'approved', deletedAt: null },
+      data: { status: 'dibatalkan' },
+    });
+    if (claimed.count === 0) {
+      throw new Error('Hanya pengajuan dengan status disetujui yang dapat dibatalkan');
+    }
+
     // Restore cuti balance if this was a cuti request (full durasiHari restored)
     if (leaveRequest.jenis === 'cuti') {
       await tx.employees.update({
@@ -1177,6 +1192,11 @@ export async function getLeaveStats() {
   const sakitCount = pendingByJenis.find(b => b.jenis === 'sakit')?._count || 0;
   const cutiCount = pendingByJenis.find(b => b.jenis === 'cuti')?._count || 0;
 
+  // Count active "Perintah Perjalanan Dinas"
+  const perintahDinasCount = await db.perintah_perjalanan_dinas.count({
+    where: { status: 'aktif', deletedAt: null }
+  });
+
   return {
     total: totalCount,
     pending: pendingCount,
@@ -1188,5 +1208,6 @@ export async function getLeaveStats() {
       sakit: sakitCount,
       cuti: cutiCount,
     },
+    perintahDinasCount,
   };
 }

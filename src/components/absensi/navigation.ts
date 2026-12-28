@@ -418,7 +418,7 @@ export function getBreadcrumb(
     },
     "persetujuan-pengajuan": {
       title: "Persetujuan Pengajuan",
-      subtitle: "Tinjau dan setujui/tolak pengajuan izin, sakit, cuti, dan perjalanan dinas.",
+      subtitle: "Tinjau dan setujui/tolak pengajuan izin, sakit, dan cuti.",
     },
     "perintah-perjalanan-dinas": {
       title: "Perintah Perjalanan Dinas",
