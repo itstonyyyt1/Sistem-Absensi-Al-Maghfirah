@@ -64,6 +64,18 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(location, { status: 201 });
   } catch (error) {
     console.error('Error creating GPS location:', error);
+    // P2002 = violation constraint unik (race condition antar dua request).
+    // Tampilkan pesan ramah, jangan membocorkan detail internal Prisma.
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      (error as { code?: string }).code === 'P2002'
+    ) {
+      return NextResponse.json(
+        { error: 'Lokasi dengan nama tersebut sudah ada. Gunakan nama lain.' },
+        { status: 400 }
+      );
+    }
     return NextResponse.json(
       { error: error instanceof Error ? error.message : 'Gagal membuat lokasi GPS' },
       { status: 400 }

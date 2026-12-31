@@ -95,15 +95,25 @@ export async function getGpsLocationById(id: string) {
  */
 export async function createGpsLocation(input: CreateGpsLocationInput) {
   const db = getDb();
-  // Check for duplicate nama
+  // Cek duplikat nama. Catatan: constraint unik di DB ("gps_locations_nama_key")
+  // mencakup BARIS YANG DIHAPUS SOFT (deletedAt != null) juga, jadi pencarian
+  // duplikat TIDAK boleh memfilter deletedAt: null — kalau memfilter, baris
+  // yang dihapus (soft-deleted) akan lolos dan membuat gagal dengan P2002
+  // (Unique constraint failed on the fields: `nama`).
   const existing = await db.gps_locations.findFirst({
     where: {
       nama: input.nama,
-      deletedAt: null,
     },
   });
 
   if (existing) {
+    if (existing.deletedAt) {
+      // Nama ini masih "terpendam" di baris soft-deleted yang tidak bisa
+      // dihapus permanen karena masih dirujuk catatan absensi.
+      throw new Error(
+        `Nama "${input.nama}" masih tercatat dari lokasi yang pernah dihapus. Gunakan nama lain.`
+      );
+    }
     throw new Error(`Lokasi dengan nama "${input.nama}" sudah ada`);
   }
 
@@ -139,17 +149,22 @@ export async function updateGpsLocation(
     throw new Error('Lokasi GPS tidak ditemukan');
   }
 
-  // Check for duplicate nama if name is being changed
+  // Cek duplikat nama (tanpa filter deletedAt, karena constraint unik DB
+  // juga berlaku untuk baris soft-deleted — lihat createGpsLocation)
   if (input.nama && input.nama !== existing.nama) {
     const duplicate = await db.gps_locations.findFirst({
       where: {
         nama: input.nama,
-        deletedAt: null,
         id: { not: id },
       },
     });
 
     if (duplicate) {
+      if (duplicate.deletedAt) {
+        throw new Error(
+          `Nama "${input.nama}" masih tercatat dari lokasi yang pernah dihapus. Gunakan nama lain.`
+        );
+      }
       throw new Error(`Lokasi dengan nama "${input.nama}" sudah ada`);
     }
   }
@@ -168,7 +183,12 @@ export async function updateGpsLocation(
 }
 
 /**
- * Delete GPS location (soft delete)
+ * Delete GPS location (hard delete)
+ *
+ * Catatan: foreign key attendances.gpsLocationId memakai ON DELETE SET NULL,
+ * jadi catatan absensi masa lalu tetap tersimpan dengan referensi lokasinya
+ * dinolkan. Baris lokasi sendiri benar-benar dihapus sehingga nama lokasinya
+ * bisa dipakai kembali.
  */
 export async function deleteGpsLocation(id: string) {
   const db = getDb();
@@ -180,20 +200,6 @@ export async function deleteGpsLocation(id: string) {
     throw new Error('Lokasi GPS tidak ditemukan');
   }
 
-  // Check if location has attendance records
-  const attendanceCount = await db.attendances.count({
-    where: { gpsLocationId: id },
-  });
-
-  if (attendanceCount > 0) {
-    // Soft delete instead - attendance records will keep the reference
-    return await db.gps_locations.update({
-      where: { id },
-      data: { deletedAt: new Date() },
-    });
-  }
-
-  // Hard delete if no attendance records
   return await db.gps_locations.delete({
     where: { id },
   });

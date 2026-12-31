@@ -29,7 +29,7 @@ import {
 } from "../shared/ui";
 import { Dash } from "../shared/form";
 import { attendanceApi, gpsApi, leaveRequestApi, meApi } from "../shared/api";
-import { formatTimeInJakarta, normalizeScheduleTime } from "@/lib/utils";
+import { formatTimeInJakarta, normalizeScheduleTime, getCurrentDateInJakarta } from "@/lib/utils";
 import type { ScreenId } from "../navigation";
 import type { StatusType } from "../shared/ui";
 
@@ -92,6 +92,38 @@ export function DashboardKaryawan({
     isLoading: boolean;
     error: string | null;
   }>({ data: [], isLoading: true, error: null });
+
+  // Statistik kehadiran bulan berjalan — diambil dari API yang sama dengan
+  // halaman Riwayat Kehadiran (riwayat hanya memuat 10 data terbaru, jadi
+  // hitungannya tidak bisa diambil dari situ). Bulan & tahun dihitung dalam
+  // zona WIB agar konsisten dengan filter halaman Riwayat; saat bulan
+  // berganti, query reset ke bulan baru sehingga angkanya kembali dari 0.
+  const [summaryStats, setSummaryStats] = React.useState<{
+    hadir: number;
+    terlambat: number;
+    izin: number;
+    sakit: number;
+    cuti: number;
+    tidakHadir: number;
+    lembur: number;
+    perjalananDinas: number;
+  } | null>(null);
+
+  // Fetch attendance summary for the current WIB month (same endpoint that
+  // the Riwayat Kehadiran page uses for its KPI cards)
+  React.useEffect(() => {
+    const fetchSummary = async () => {
+      try {
+        const today = getCurrentDateInJakarta(); // YYYY-MM-DD
+        const [year, month] = today.split("-").map(Number);
+        const data = await attendanceApi.getSummary({ bulan: month, tahun: year });
+        setSummaryStats(data);
+      } catch (error) {
+        setSummaryStats(null);
+      }
+    };
+    fetchSummary();
+  }, []);
 
   // Fetch today's attendance
   React.useEffect(() => {
@@ -260,12 +292,10 @@ export function DashboardKaryawan({
     });
   };
 
-  // Count status from history
-  const countStatus = (status: string) =>
-    history.data.filter((h) => h.status === status).length;
-
-  // Hadir includes both "hadir" and "terlambat" since late arrivals still count as present
-  const hadirCount = countStatus("hadir") + countStatus("terlambat");
+  // Statistik KPI bulan ini (sumber data sama dengan halaman Riwayat Kehadiran).
+  // "Hadir" menyertakan terlambat — sama persis seperti rumus di Riwayat.
+  const hadirCount =
+    (summaryStats?.hadir ?? 0) + (summaryStats?.terlambat ?? 0);
 
   const checkInRecord = todayAttendance.data;
   const hasCheckedIn = !!checkInRecord?.jamMasuk;
@@ -352,7 +382,7 @@ export function DashboardKaryawan({
       )}
 
       {/* KPI cards */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
         <KpiCard
           label="Hadir"
           value={hadirCount}
@@ -362,38 +392,52 @@ export function DashboardKaryawan({
         />
         <KpiCard
           label="Terlambat"
-          value={countStatus("terlambat")}
+          value={summaryStats?.terlambat ?? 0}
           unit="Hari"
           icon={Clock}
           tone="amber"
         />
         <KpiCard
           label="Izin"
-          value={countStatus("izin")}
+          value={summaryStats?.izin ?? 0}
           unit="Hari"
           icon={CalendarDays}
           tone="blue"
         />
         <KpiCard
           label="Sakit"
-          value={countStatus("sakit")}
+          value={summaryStats?.sakit ?? 0}
           unit="Hari"
           icon={Cross}
           tone="blue"
         />
         <KpiCard
           label="Cuti"
-          value={countStatus("cuti")}
+          value={summaryStats?.cuti ?? 0}
           unit="Hari"
           icon={Umbrella}
           tone="teal"
         />
         <KpiCard
           label="Tidak Hadir"
-          value={countStatus("tidak-hadir")}
+          value={summaryStats?.tidakHadir ?? 0}
           unit="Hari"
           icon={XCircle}
           tone="red"
+        />
+        <KpiCard
+          label="Lembur"
+          value={summaryStats?.lembur ?? 0}
+          unit="Hari"
+          icon={Briefcase}
+          tone="blue"
+        />
+        <KpiCard
+          label="Perjalanan Dinas"
+          value={summaryStats?.perjalananDinas ?? 0}
+          unit="Hari"
+          icon={MapPin}
+          tone="violet"
         />
       </div>
 
